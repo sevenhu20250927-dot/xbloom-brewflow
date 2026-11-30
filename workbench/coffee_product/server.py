@@ -485,7 +485,7 @@ class BrewRunner:
                 with self.lock:
                     self.threads.discard(thread)
                 if rinse:
-                    self.store.finish_rinse(brew_id, str(exc))
+                    self.store.finish_rinse(brew_id, str(exc), data.get("retry_rinse_attempt", 0) + 1)
                 else:
                     self.store.finish_capture(brew_id, None, None, error=str(exc))
                 raise
@@ -493,8 +493,11 @@ class BrewRunner:
 
     def _rinse(self, brew_id, data):
         error = None
+        attempt = data.get("retry_rinse_attempt", 0) + 1
         try:
             directory = self.output / "rinses" / f"brew-{brew_id}"
+            if attempt > 1:
+                directory = directory / f"attempt-{attempt}"
             directory.mkdir(parents=True, exist_ok=False)
             args = [self.python, "-m", "xbloom_bridge", "rinse", "--address", data["address"],
                     "--volume", str(data["volume_ml"]), "--confirm-rinse", "--output", str(directory)]
@@ -509,7 +512,7 @@ class BrewRunner:
             error = f"{type(exc).__name__}: {exc}"
         finally:
             try:
-                self.store.finish_rinse(brew_id, error)
+                self.store.finish_rinse(brew_id, error, attempt)
             finally:
                 with self.lock:
                     self.threads.discard(threading.current_thread())

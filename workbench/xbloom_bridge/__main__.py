@@ -136,6 +136,8 @@ async def run(args):
                 try:
                     await session.handshake()
                 except BridgeError as exc:
+                    if args.command == 'rinse':
+                        raise BridgeError('机器握手未确认，本次未发送润纸启动指令。') from exc
                     if session.failure or args.command != 'observe':
                         raise
                     journal.append('handshake_unconfirmed', error=str(exc))

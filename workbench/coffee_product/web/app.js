@@ -1404,7 +1404,7 @@
     } else if (brew.mode !== 'xbloom') {
       status.append(el('p', {}, '本路线由人实际制作，网页不派发设备命令。'));
     }
-    if (brew.rinse) facts.append(el('p', {}, `预热润纸 · 92 ℃ / ${brew.rinse.volume_ml} ml · ${{running:'执行中', done:'收到停止信号', unconfirmed:'停止信号未确认'}[brew.rinse.state]}`));
+    if (brew.rinse) facts.append(el('p', {}, `预热润纸 · 设定 92 ℃ / ${brew.rinse.volume_ml} ml · 第 ${brew.rinse.attempt} 次 · ${{running:'正在联机执行', done:'收到程序停止信号，实际出水量未核实', unconfirmed:'机器放水未确认'}[brew.rinse.state]}`));
     if (recipe?.sha256) facts.append(el('p', { class: 'tiny' }, `审核版本 ${recipe.sha256.slice(0, 16)}…`));
     const alert = brewAlert(brew);
     if (alert && brew.capture_state !== 'running') status.append(el('div', { class: 'pending-box', role: 'alert' },
@@ -1489,7 +1489,7 @@
   function brewStage(brew) {
     if (brew.capture_state === 'running' || ['starting', 'running'].includes(brew.status)) return '冲煮中';
     if (brew.status === 'prepared' && brew.rinse) {
-      return {running:'正在预热润纸', done:'倒掉润纸水', unconfirmed:'核对润纸结果'}[brew.rinse.state];
+      return {running:'正在执行润纸请求', done:'核对接水杯', unconfirmed:'润纸放水未确认'}[brew.rinse.state];
     }
     if (brew.status === 'prepared') return brew.mode === 'xbloom' ? '准备冲煮' : '手动制作';
     if (brew.status === 'needs_review' && waterHeading(brew)) return waterHeading(brew);
@@ -1534,20 +1534,30 @@
       if (settings) children.push(el('p', { class:'brew-spec' },
         `${recipe.payload.doseGrams} g · ${waterSummary(recipe.payload)} · 研磨 ${settings.grinderSize} · ${settings.rpm} RPM`));
       if (rinse?.state === 'running') {
-        children.push(el('p', {class:'pending-box', role:'status'}, `正在执行 92 ℃、${rinse.volume_ml} ml 润纸。请保持接水杯就位，结束后再倒水。`));
+        children.push(el('p', {class:'pending-box', role:'status'}, `已提交第 ${rinse.attempt} 次润纸请求，设定 92 ℃ / ${rinse.volume_ml} ml。请保持接水杯就位。`));
       } else {
         if (!rinse) children.push(el('details', {class:'flow-extra', open:!address.value}, el('summary', {}, '连接的机器'), field('蓝牙地址', address)));
         children.push(brewerDetails);
         if (rinse) {
           const uncertain = rinse.state === 'unconfirmed';
+          const reason = rinse.error === 'No matching machine evidence within observation window'
+            ? '等待机器回执超时。' : rinse.error;
           children.push(el('p', {class:'pending-box', role:'status'}, uncertain
-            ? `润纸结束信号未确认。请在机器旁核对，需要时手动润纸。确认出水已停止后，倒掉润纸水并放回空杯。 ${rinse.error || ''}`
-            : `92 ℃、${rinse.volume_ml} ml 润纸程序已结束。请倒掉润纸水，把空杯放回秤上。`));
+            ? `实际放水未确认。${reason || ''}`
+            : '机器已回报程序停止。请看接水杯，核对是否实际出水。'));
+          const retryKey = `rinse:${brew.id}`;
+          children.push(button(`没出水？重新润纸（${rinse.volume_ml} ml）`, event => run(retryKey, event.currentTarget, async () => {
+            if (!window.confirm(`请确认机器已停止、空接水杯已放好。现在重新放水 92 ℃ / ${rinse.volume_ml} ml？`)) return;
+            const endpoint = `${API}/brews/${brew.id}/rinse`;
+            const result = await write(retryKey, endpoint, {reviewed_sha256:recipe.sha256, address:rinse.address,
+              brewer:rinse.brewer, volume_ml:rinse.volume_ml, confirm_rinse:true, retry_rinse_attempt:rinse.attempt}, '重新放水润纸');
+            adoptResult(endpoint, result);
+          }), 'secondary', !capability || Boolean(app.pending[retryKey] || app.pending[`start:${brew.id}`])));
         } else {
           children.push(el('label', {class:'confirmation'}, optIn, el('span', {}, `先预热滤杯并打湿滤纸 · 92 ℃ / ${rinseMl} ml`)),
             el('label', {class:'confirmation'}, confirm, el('span', {}, '我已核对本杯配方，豆子、滤杯、滤纸、接水杯与水均已就位。')));
         }
-        const start = button(rinse ? '已停止出水、倒水并放回空杯，继续研磨冲煮' : '已准备，按此配方开始', event => {
+        const start = button(rinse ? '我已确认滤纸湿润、倒水并放回空杯，开始研磨冲煮' : '已准备，按此配方开始', event => {
           const rinsing = !rinse && optIn.checked;
           const phase = rinsing ? 'rinse' : 'start';
           const key = `${phase}:${brew.id}`;
@@ -1557,7 +1567,7 @@
             const endpoint = `${API}/brews/${brew.id}/${phase}`;
             const payload = {reviewed_sha256:recipe.sha256, address:address.value.trim(), brewer:brewer.value.trim() || defaultBrewer};
             if (rinsing) Object.assign(payload, {volume_ml:rinseMl, confirm_rinse:true});
-            else Object.assign(payload, {confirm_start:true}, rinse && {confirm_rinse_discarded:true});
+            else Object.assign(payload, {confirm_start:true}, rinse && {confirm_rinse_discarded:true, rinse_attempt:rinse.attempt});
             try {
               const result = await write(key, endpoint, payload, rinsing ? `第 ${brew.id} 杯预热润纸` : `开始当杯 #${brew.id}`);
               adoptResult(endpoint, result);

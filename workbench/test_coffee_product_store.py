@@ -147,6 +147,33 @@ class ProductDataFlow(unittest.TestCase):
         self.assertTrue(self.store.claim_start(bid, confirmed)["dispatch"])
         self.assertFalse(self.store.claim_start(bid, confirmed)["dispatch"])
 
+    def test_rinse_retry_is_same_cup_and_bound_to_current_attempt(self):
+        recipe = self.recipe()
+        bid = self.brew(recipe)["id"]
+        start = self.start_data(recipe)
+        rinse = dict(request_id=self.key(), volume_ml=50, address=start["address"], brewer="V60",
+                     reviewed_sha256=recipe["sha256"], confirm_rinse=True)
+        self.store.claim_rinse(bid, rinse)
+        retry = dict(rinse, request_id=self.key(), retry_rinse_attempt=1)
+        self.error(409, self.store.claim_rinse, bid, retry)
+        self.store.finish_rinse(bid, "握手未确认")
+        self.store.save_rinse_setting(dict(request_id=self.key(), volume_ml=75))
+        result = self.store.claim_rinse(bid, retry)
+        self.assertEqual(result["brew"]["rinse"]["attempt"], 2)
+        self.assertTrue(result["dispatch"])
+        self.assertFalse(self.store.claim_rinse(bid, retry)["dispatch"])
+        self.store.finish_rinse(bid, None, attempt=1)
+        self.assertEqual(self.store.get_brew(bid)["rinse"]["state"], "running")
+        self.store.finish_rinse(bid, None, attempt=2)
+        self.error(409, self.store.claim_rinse, bid, dict(retry, request_id=self.key()))
+        self.error(409, self.store.claim_start, bid, dict(start, confirm_rinse_discarded=True))
+        third = self.store.claim_rinse(bid, dict(retry, request_id=self.key(), retry_rinse_attempt=2))
+        self.assertEqual(third["brew"]["rinse"]["attempt"], 3)
+        self.assertEqual(self.store.get_bean(1)["net_weight"], 100)
+        self.store.finish_rinse(bid, None, attempt=3)
+        self.assertTrue(self.store.claim_start(bid, dict(start, confirm_rinse_discarded=True, rinse_attempt=3))["dispatch"])
+        self.error(409, self.store.claim_rinse, bid, dict(retry, request_id=self.key(), retry_rinse_attempt=3))
+
     def test_lost_rinse_worker_needs_manual_check(self):
         recipe = self.recipe()
         bid = self.brew(recipe)["id"]

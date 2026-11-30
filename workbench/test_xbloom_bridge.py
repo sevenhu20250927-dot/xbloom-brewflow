@@ -385,6 +385,17 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
 
 
 class CLIAuthorizationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_rinse_handshake_failure_reports_no_start(self):
+        with tempfile.TemporaryDirectory() as temp, patch("xbloom_bridge.__main__.Session") as session_class:
+            session = session_class.return_value.__aenter__.return_value
+            session.handshake.side_effect = BridgeError("No matching machine evidence within observation window")
+            args = parser().parse_args(["rinse", "--address", "synthetic", "--volume", "50",
+                                        "--confirm-rinse", "--output", temp])
+            with self.assertRaisesRegex(BridgeError, "未发送润纸启动指令"):
+                await run(args)
+            session.load.assert_not_called()
+            session.start.assert_not_called()
+
     async def test_brew_rejected_before_journal_or_hardware_without_matching_authority(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "synthetic.json"

@@ -189,6 +189,8 @@ class Store:
                 raise ProductError(409, "所选数据库不是具备库存、冲煮和品鉴表的现有主库")
             for statement in statements:
                 db.execute(statement)
+            if "attempt" not in {row[1] for row in db.execute("PRAGMA table_info(product_rinses)")}:
+                db.execute("ALTER TABLE product_rinses ADD COLUMN attempt INTEGER NOT NULL DEFAULT 1")
 
     def _write(self, scope, data, action):
         request_id = _text(data["request_id"], "request_id", limit=200)
@@ -252,7 +254,7 @@ class Store:
             p.order_id,p.recipe_id,p.mode,p.status,p.observations,
             p.capture_owner,p.capture_state,p.journal,p.report,p.capture_error,c.grams AS consumption_g,
             rinse.state AS rinse_state,rinse.owner AS rinse_owner,rinse.address AS rinse_address,
-            rinse.volume_ml AS rinse_ml,rinse.error AS rinse_error,rinse.brewer AS rinse_brewer
+            rinse.volume_ml AS rinse_ml,rinse.error AS rinse_error,rinse.brewer AS rinse_brewer,rinse.attempt AS rinse_attempt
             FROM brew_records r LEFT JOIN product_brews p ON p.brew_id=r.id
             LEFT JOIN product_consumption c ON c.brew_id=r.id
             LEFT JOIN product_rinses rinse ON rinse.brew_id=r.id WHERE r.id=?""", (brew_id,)).fetchone()
@@ -261,7 +263,7 @@ class Store:
         brew = dict(row)
         state, owner = brew.pop("rinse_state"), brew.pop("rinse_owner")
         rinse = {key: brew.pop("rinse_" + column) for key, column in
-                 (("volume_ml", "ml"), ("address", "address"), ("error", "error"), ("brewer", "brewer"))}
+                 (("volume_ml", "ml"), ("address", "address"), ("error", "error"), ("brewer", "brewer"), ("attempt", "attempt"))}
         if state == "running" and owner != self.capture_owner:
             state = "unconfirmed"
             rinse["error"] = "服务已重启，请到机器旁核对润纸是否已经停止"
@@ -673,7 +675,11 @@ class Store:
 
     def claim_rinse(self, brew_id, data):
         _id(brew_id, "brew_id")
-        _fields(data, {"request_id", "reviewed_sha256", "address", "brewer", "volume_ml", "confirm_rinse"})
+        _fields(data, {"request_id", "reviewed_sha256", "address", "brewer", "volume_ml", "confirm_rinse"},
+                {"retry_rinse_attempt"})
+        previous_attempt = data.get("retry_rinse_attempt")
+        if "retry_rinse_attempt" in data:
+            _id(previous_attempt, "retry_rinse_attempt")
         if data["confirm_rinse"] is not True:
             raise ProductError(400, "请先明确授权本杯放水润纸")
         _text(data["address"], "address", limit=200)
@@ -682,29 +688,37 @@ class Store:
 
         def action(db):
             brew = self._brew(db, brew_id)
-            if (brew["mode"] != "xbloom" or brew["status"] != "prepared" or brew["rinse"]
+            if (brew["mode"] != "xbloom" or brew["status"] != "prepared"
                     or brew["capture_state"] is not None):
                 raise ProductError(409, "本杯已操作或当前模式不支持机器润纸，请刷新核对")
             if self._recipe(db, brew["recipe_id"])["sha256"] != data["reviewed_sha256"]:
                 raise ProductError(409, "本杯配方与审核版本不符")
-            if self._rinse_ml(db) != data["volume_ml"]:
-                raise ProductError(409, "全局润纸水量已修改，请刷新后核对")
             self._check_machine_available(db, brew_id)
-            db.execute("""INSERT INTO product_rinses(brew_id,volume_ml,address,brewer,owner,state)
-                VALUES (?,?,?,?,?,'running')""", (brew_id, data["volume_ml"], data["address"], data["brewer"], self.capture_owner))
+            rinse = brew["rinse"]
+            if rinse or previous_attempt:
+                if (not rinse or rinse["state"] not in ("done", "unconfirmed") or rinse["attempt"] != previous_attempt
+                        or any(rinse[k] != data[k] for k in ("volume_ml", "address", "brewer"))):
+                    raise ProductError(409, "润纸状态或参数已变化，请刷新后核对当杯")
+                db.execute("""UPDATE product_rinses SET attempt=attempt+1,owner=?,state='running',error=NULL
+                    WHERE brew_id=?""", (self.capture_owner, brew_id))
+            else:
+                if self._rinse_ml(db) != data["volume_ml"]:
+                    raise ProductError(409, "全局润纸水量已修改，请刷新后核对")
+                db.execute("""INSERT INTO product_rinses(brew_id,volume_ml,address,brewer,owner,state)
+                    VALUES (?,?,?,?,?,'running')""", (brew_id, data["volume_ml"], data["address"], data["brewer"], self.capture_owner))
             return {"dispatch": True}
         _, replayed = self._write(f"rinse:{brew_id}", data, action)
         return {"dispatch": not replayed, "brew": self.get_brew(brew_id)}
 
-    def finish_rinse(self, brew_id, error):
+    def finish_rinse(self, brew_id, error, attempt=1):
         with self._connection(write=True) as db:
             db.execute("""UPDATE product_rinses SET state=?,error=?
-                WHERE brew_id=? AND owner=? AND state='running'""",
-                       ("unconfirmed" if error else "done", error, brew_id, self.capture_owner))
+                WHERE brew_id=? AND owner=? AND state='running' AND attempt=?""",
+                       ("unconfirmed" if error else "done", error, brew_id, self.capture_owner, attempt))
 
     def claim_start(self, brew_id, data, *, retry_proof=None):
         _id(brew_id, "brew_id")
-        _fields(data, {"request_id", "reviewed_sha256", "confirm_start", "address", "brewer"}, {"retry_of", "confirm_rinse_discarded"})
+        _fields(data, {"request_id", "reviewed_sha256", "confirm_start", "address", "brewer"}, {"retry_of", "confirm_rinse_discarded", "rinse_attempt"})
         if data["confirm_start"] is not True:
             raise ProductError(400, "本杯必须明确授权开始")
         if type(data["reviewed_sha256"]) is not str or not re.fullmatch(r"[0-9a-f]{64}", data["reviewed_sha256"]):
@@ -729,7 +743,8 @@ class Store:
             rinse = brew["rinse"]
             if rinse and (rinse["state"] == "running" or
                           rinse["address"].lower() != data["address"].lower() or
-                          ("retry_of" not in data and data.get("confirm_rinse_discarded") is not True)):
+                          ("retry_of" not in data and (data.get("confirm_rinse_discarded") is not True
+                                                       or data.get("rinse_attempt", 1) != rinse["attempt"]))):
                 raise ProductError(409, "请先确认原机器已停止润纸，倒掉润纸水并放回接液杯，再继续研磨")
             recipe = self._recipe(db, brew["recipe_id"])
             if recipe["sha256"] != data["reviewed_sha256"]:
