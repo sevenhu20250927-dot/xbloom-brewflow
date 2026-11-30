@@ -2,6 +2,7 @@
 import copy
 import io
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 import shutil
 import subprocess
@@ -72,6 +73,21 @@ class AiPlanningTests(unittest.TestCase):
         self.assertNotIn("OTHER_BEAN_SECRET", ai.build_prompt(context))
         self.assertNotIn("brew:21", context["sources"])
         self.assertTrue(all(source_id in context["sources"] for source_id in ai.REFERENCE_IDS))
+
+    def test_prompt_includes_shanghai_planning_date_and_calendar_age(self):
+        instant = datetime(2025, 12, 31, 16, 5, tzinfo=timezone.utc)
+        with patch.object(ai, "datetime") as clock:
+            clock.now.side_effect = lambda zone: instant.astimezone(zone)
+            for roast_date, expected in [("2025-09-06", 117), ("2025-11-02", 60), ("2025-11-01", 61),
+                                         ("2026-01-01", 0), ("2026-01-02", None), ("", None), ("待补", None)]:
+                with self.subTest(roast_date=roast_date):
+                    self.state["beans"][0]["roast_date"] = roast_date
+                    ctx = ai.build_context(self.state, bean_id=1)
+                    card = json.loads(ctx["sources"]["bean:1"]["content"])
+                    self.assertEqual(card["planning_date"], "2026-01-01")
+                    self.assertEqual(card["roast_age_days"], expected)
+                    prompt_data = json.loads(ai.build_prompt(ctx).split("资料 JSON：\n", 1)[1])
+                    self.assertIn(ctx["sources"]["bean:1"]["content"], prompt_data["sources"]["bean:1"]["passages"].values())
 
     def test_first_cup_stays_without_history_and_cross_bean_base_is_rejected(self):
         state = dict(self.state, brews=[], feedback=[], experiences=[])

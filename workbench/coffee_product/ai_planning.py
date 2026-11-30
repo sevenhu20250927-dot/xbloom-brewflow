@@ -5,10 +5,12 @@ import json
 import os
 import re
 from contextlib import contextmanager
+from datetime import date, datetime
 from pathlib import Path
 import subprocess
 import tempfile
 from urllib import error as urlerror, request as urlrequest
+from zoneinfo import ZoneInfo
 
 from xbloom_bridge import protocol
 from . import planning
@@ -68,7 +70,15 @@ def build_context(state, *, bean_id, mode="xbloom", goal="", base_recipe_id=None
         sources[source_id] = {"source": link, "title": title,
                               "content": content if type(content) is str else _json(content)}
 
-    add(f"bean:{bean_id}", "product-planning", f"当前库存 bean_id={bean_id}", bean)
+    planning_day = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+    roast_date = bean.get("roast_date")
+    try:
+        roast_day = date.fromisoformat(roast_date)
+    except (ValueError, TypeError):
+        roast_day = None
+    age_days = (planning_day - roast_day).days if roast_day and roast_day <= planning_day else None
+    bean_card = {**bean, "planning_date": planning_day.isoformat(), "roast_age_days": age_days}
+    add(f"bean:{bean_id}", "product-planning", f"当前库存 bean_id={bean_id}", bean_card)
     if preference:
         add(f"preference:{person_id}", "local-experience", f"{people[person_id]}明确声明的口味偏好（非当杯评分）",
             preference)
@@ -177,6 +187,8 @@ def build_prompt(context):
 
 工作方法：
 1. 先读当前豆卡，按同 bean_id 本机冲煮及分人反馈判断条件；target_person 为空时不猜用户。
+   planning_date 是工作台按上海时区取得的本次拟方日期。roast_age_days 是从烘焙日至该日的日历天数，0 表示当天烘焙。
+   用该值判断是否超过一一老豆方案的 60 天门槛；为 null 时再核对烘焙日。豆龄不能证明保存条件或实际陈味。
 2. 同人最近反馈优先，其他人反馈分开；无反馈和复购不代表满意。历史杯时间/液重只引用已记录值，不补造。
    preference 来源是用户明确声明的长期口味，不是当杯评分；“浓郁”“轻盈”仍需结合风味表达、body与浓度区分，
    不能自动把“浓郁”翻译成减少水量，也不能把“轻盈”翻译成增大粉水比或低萃取。
