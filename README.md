@@ -26,6 +26,8 @@ AG 是描述烘焙颜色的数值。假设同一张豆卡都写着「AG 94、青
 
 ## 在微信开发者工具中打开
 
+尹壹壹和协作开发者可以从 [WorkBuddy 开发交接手册](wechat/WORKBUDDY_HANDOFF.md) 开始，里面有可直接发给 AI 的接手指令和一组水洗豆选型对照。
+
 ```sh
 git clone --branch codex/wechat-miniprogram --single-branch https://github.com/sevenhu20250927-dot/xbloom-brewflow.git
 cd xbloom-brewflow
