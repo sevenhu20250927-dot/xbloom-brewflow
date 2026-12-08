@@ -1,0 +1,26 @@
+<view class="home">
+  <navigator class="cover" url="/pages/menu/index" hover-class="pressed" aria-label="打开今日豆单">
+    <view class="cover-photo art-window art-order-history" aria-hidden="true">
+      <image class="art-image" src="/art/order-history.jpg" mode="widthFix"/>
+    </view>
+    <view class="cover-portrait" aria-hidden="true">
+      <image src="/art/portrait.jpg" mode="aspectFill"/>
+    </view>
+    <view class="cover-caption">
+      <view class="wordmark">xbloomBrew</view>
+      <view class="byline">作者 Seven 和尹壹壹</view>
+      <view class="cover-title">今日豆单 ›</view>
+      <text class="cover-date">{{day}}</text>
+    </view>
+  </navigator>
+  <navigator wx:for="{{links}}" wx:key="page" class="gallery-heading" url="/pages/{{item.page}}/index" hover-class="pressed">
+    <view class="gallery-copy">
+      <view wx:if="{{item.kicker}}" class="kicker">{{item.kicker}}</view>
+      <view class="headline">{{item.title}}</view>
+    </view>
+    <view class="gallery-art art-window art-{{item.art || item.page}}" aria-hidden="true">
+      <image class="art-image" src="/art/{{item.art || item.page}}.jpg" mode="widthFix"/>
+    </view>
+  </navigator>
+  <view class="credit">v{{version}}</view>
+</view>

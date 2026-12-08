@@ -1,0 +1,5 @@
+.paragraph {width:100%;text-align:left;background:transparent;border-radius:0;border-bottom:1rpx solid var(--rule);padding:18rpx 0}
+.passage {display:block;white-space:pre-wrap;margin:12rpx 0 24rpx}
+textarea.field {height:40vh}
+.card > button,.card > block > button {margin-top:12rpx}
+.delta {border-top:1rpx solid var(--rule);padding-top:14rpx}

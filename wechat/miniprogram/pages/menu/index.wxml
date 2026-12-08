@@ -1,0 +1,102 @@
+<view class="menu">
+  <view class="cover">
+    <view class="cover-photo art-window art-order" aria-hidden="true">
+      <image class="art-image" src="/art/order.jpg" mode="widthFix"/>
+    </view>
+    <view class="cover-caption">
+      <view class="wordmark">xbloomBrew</view>
+      <view class="byline">作者 Seven 和尹壹壹</view>
+      <view class="cover-title">今日豆单</view>
+      <text class="cover-date">{{day}}</text>
+    </view>
+  </view>
+  <view class="mast">
+    <view class="makers">v{{version}}</view>
+    <picker wx:if="{{isOperator && people.length}}" range="{{people}}" range-key="name" value="{{personIndex}}" bindchange="choosePerson" disabled="{{!!busy}}">
+      <view class="who">给 {{personName}} 点单 ›</view>
+    </picker>
+    <view wx:elif="{{personName}}" class="who">{{personName}} 的豆单</view>
+  </view>
+  <view class="profile-links" wx:if="{{!loading && !editingPreference}}">
+    <button wx:if="{{people.length}}" class="small" bindtap="editProfile" disabled="{{!!busy}}">编辑用户与口味</button>
+    <button wx:if="{{isOperator}}" class="small" bindtap="editProfile" data-mode="add" disabled="{{!!busy}}">新增用户</button>
+  </view>
+  <view class="card" wx:if="{{editingPreference}}">
+    <label>昵称<input class="search" value="{{editName}}" maxlength="40" bindinput="typeName"/></label>
+    <label>口味偏好<textarea class="search" value="{{editTaste}}" maxlength="2000" bindinput="typePref" placeholder="例如喜欢轻盈、花香明显的咖啡"/></label>
+    <view class="actions">
+      <button class="small" bindtap="savePref" disabled="{{!!busy}}">保存</button>
+      <button class="small" bindtap="closeProfile" disabled="{{!!busy}}">取消</button>
+      <button wx:if="{{isOperator && !adding}}" class="small" bindtap="removeProfile" disabled="{{!!busy}}">删除用户</button>
+    </view>
+  </view>
+  <view wx:if="{{error}}" class="banner error">{{error}} <text bindtap="loadMenu">重新读取</text></view>
+  <view wx:if="{{notice}}" class="banner">{{notice}}</view>
+  <view wx:if="{{loading}}" class="banner">正在读取库存…</view>
+  <view wx:elif="{{!people.length && !editingPreference && isOperator}}" class="meta">新增用户后即可点单。</view>
+  <block wx:elif="{{people.length && !editingPreference}}">
+    <view class="nav">
+      <button data-scope="daily" class="{{scope==='daily'?'on':''}}" bindtap="chooseScope">今日推荐</button>
+      <button data-scope="all" class="{{scope==='all'?'on':''}}" bindtap="chooseScope">全部豆子</button>
+      <button data-scope="taste" class="{{scope==='taste'?'on':''}}" bindtap="chooseScope">口味推荐</button>
+      <button data-scope="orders" class="{{scope==='orders'?'on':''}}" bindtap="chooseScope">我的点单</button>
+    </view>
+    <block wx:if="{{scope!=='orders'}}">
+      <input wx:if="{{scope!=='daily' || !cards.length}}" class="search" value="{{query}}" bindinput="search" placeholder="搜索全库存 · 豆名、烘焙商、风味" />
+      <view wx:if="{{scope==='all'}}">
+        <view class="filters">
+          <picker wx:for="{{filters}}" wx:key="key" range="{{item.options}}" value="{{item.index}}" data-key="{{item.key}}" bindchange="chooseFilter">
+            <view class="filter {{item.index?'chosen':''}}"><text>{{item.label}}</text><text>{{item.options[item.index]}} ▾</text></view>
+          </picker>
+          <picker range="{{ageOptions}}" range-key="label" value="{{ageIndex}}" bindchange="chooseAge">
+            <view class="filter {{ageIndex?'chosen':''}}"><text>豆龄</text><text>{{ageOptions[ageIndex].label}} ▾</text></view>
+          </picker>
+        </view>
+        <view class="results"><text>{{cards.length}} 款豆子</text><button wx:if="{{filtered || query}}" class="small" bindtap="clearFilters">清除筛选和搜索</button></view>
+      </view>
+      <view wx:if="{{scope==='taste'}}" class="card">
+        <view class="head">{{personName}} 的口味</view>
+        <view class="meta">{{preference || '还没有记录长期口味偏好。'}}</view>
+        <view class="actions">
+          <button class="small" bindtap="editProfile" disabled="{{!!busy}}">编辑口味</button>
+          <button class="small" bindtap="aiMenu" disabled="{{!!busy}}" loading="{{busy==='根据口味选豆'}}">{{hasAI ? '重新推荐' : '用 DeepSeek 推荐'}}</button>
+        </view>
+      </view>
+      <block wx:for="{{cards}}" wx:key="id">
+      <view wx:if="{{scope==='daily' && index===1}}" class="divider">今天也可以喝</view>
+      <view class="card bean {{scope==='daily' && index===0?'featured':''}}">
+        <view class="bean-copy">
+        <view wx:if="{{item.roaster}}" class="roaster">{{item.roaster}}</view><view class="head">{{item.title}}</view>
+        <view wx:if="{{item.origin}}" class="meta">{{item.origin}}</view><view wx:if="{{item.flavor}}" class="flavor">{{item.flavor}}</view>
+        <view wx:if="{{scope==='all'}}" class="meta">{{item.age != null ? '豆龄 '+item.age+' 天' : '豆龄未知'}}<text wx:if="{{item.roastDate}}"> · 烘焙日 {{item.roastDate}}</text></view>
+        <view wx:if="{{item.story}}" class="story">{{item.story}}</view>
+        <view wx:if="{{item.reason}}" class="reason">{{item.reason}}</view>
+        </view>
+        <button class="main" data-id="{{item.id}}" disabled="{{!!busy || !item.canOrder || !!item.existing}}" bindtap="order">
+          {{item.existing ? '已点单 · '+item.statusLabel : item.canOrder ? '就喝这款' : '余量不足 8 g'}}
+        </button>
+      </view>
+      </block>
+      <view wx:if="{{!cards.length && (scope!=='taste' || hasAI)}}" class="meta empty">{{query || (scope==='all' && filtered) ? '没有找到匹配的豆子。' : '暂时没有可选豆子。'}}</view>
+    </block>
+    <block wx:else>
+      <view class="queue-header"><text>待制作 · {{activeOrders}}</text><button class="small" bindtap="openHistory">点单历史 ›</button></view>
+      <view wx:if="{{!orders.length}}" class="meta empty">目前没有待制作的订单。</view>
+      <view class="card waiting" wx:for="{{orders}}" wx:key="id">
+        <view class="head">{{item.title}}</view><view class="waiting-state">{{item.statusLabel}}</view>
+      <view wx:if="{{item.note}}" class="sub">备注 · {{item.note}}</view>
+        <view class="actions">
+          <button wx:if="{{item.status==='ordered'}}" class="small" data-id="{{item.id}}" bindtap="cancelOrder" disabled="{{!!busy}}">取消点单</button>
+          <button wx:if="{{item.status==='ordered' && isOperator}}" class="small" data-order="{{item.id}}" bindtap="openStudio">到制作台接单</button>
+          <button wx:if="{{item.brew_id}}" class="small" data-id="{{item.brew_id}}" bindtap="openRecords">查看本杯记录</button>
+        </view>
+      </view>
+    </block>
+    <view class="links">
+      <button wx:if="{{isOperator}}" class="small" bindtap="openStudio">制作台</button>
+      <button class="small" bindtap="openRecords">冲煮记录</button>
+      <button wx:if="{{isOperator}}" class="small" bindtap="openInventory">库存管理</button>
+      <navigator url="/pages/settings/index" class="small">AI 设置</navigator>
+    </view>
+  </block>
+</view>

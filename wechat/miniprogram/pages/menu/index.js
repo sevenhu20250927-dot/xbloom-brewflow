@@ -1,0 +1,251 @@
+const store = require('../../lib/store')
+const { recommend } = require('../../lib/planning')
+const config = require('../../config')
+const {ordersFor,statusLabels,menuSelection} = require('../../lib/menu-orders')
+const {roastAgeDays} = require('../../lib/plan-contract')
+
+const same = (a,b) => a != null && b != null && String(a) === String(b)
+const get = (rows,id) => rows.find(row => same(row.id,id))
+const facets = {region:'产区',roaster:'烘焙商',process:'处理法'}
+const ageOptions = [
+  {label:'不限'}, {label:'大于 15 天',days:15}, {label:'大于 30 天',days:30},
+  {label:'陈豆（大于 60 天）',days:60}, {label:'豆龄未知',unknown:true},
+]
+function facetValue(bean, key) {
+  const value = key === 'region' ? (bean.desktop_details?.region || bean.region || bean.origin) : bean[key]
+  return String(value || '').trim() || '未填写'
+}
+const bucketDay = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0,10)
+function today(beans) {
+  const limit = 3
+  const eligible = beans.filter(b => b.remaining_grams >= 8).slice().sort((a,b) => String(a.id).localeCompare(String(b.id)))
+  if (!eligible.length) return []
+  const offset = Array.from(bucketDay()).reduce((sum,c) => (sum*31+c.charCodeAt(0)) >>> 0,0) % eligible.length
+  const rotated = [...eligible.slice(offset), ...eligible.slice(0,offset)]
+  const chosen = [], profiles = new Set()
+  for (const b of rotated) {
+    const profile = [b.origin,b.process,b.flavor].join('|')
+    if (!profiles.has(profile)) { chosen.push(b); profiles.add(profile) }
+    if (chosen.length === limit) break
+  }
+  return chosen.concat(rotated.filter(b => !chosen.includes(b))).slice(0,limit)
+}
+Page({
+  data:{ loading:true,busy:'',error:'',notice:'',scope:'daily',query:'',cards:[],orders:[],
+    isOperator:false,personIndex:0,people:[],personName:'',preference:'',editingPreference:false,
+    hasAI:false,activeOrders:0,day:'',version:config.version,selected:{},filters:[],filtered:false,ageOptions,ageIndex:0 },
+  onLoad(options = {}) {
+    this.recs = {}
+    const info = wx.getAccountInfoSync?.().miniProgram
+    const version = (info?.envVersion === 'release' && info.version) || config.version
+    this.setData({day:bucketDay(),version,scope:options.scope === 'taste' ? 'taste' : 'daily'})
+    wx.setNavigationBarTitle({title:'今日咖啡豆单 · v'+version})
+  },
+  onShow() { this.loadMenu() },
+  loadMenu() {
+    this.reload()
+    if (wx.cloud && config.cloudEnv && !getApp().globalData.cloudEnv) {
+      store.syncInventory().then(()=>this.reload()).catch(err=>this.setData({error:err.message || '私人豆库同步失败，请重试。'}))
+    }
+  },
+  async reload() {
+    const n = this.serial = (this.serial || 0) + 1
+    try {
+      const state = await store.state()
+      if (n !== this.serial) return
+      this.snapshot = state
+      const isOperator = state.viewer.role === 'operator'
+      const {key,people,index:personIndex} = menuSelection(state)
+      this.selectionKey = key
+      this.setData({loading:false,isOperator,people,personIndex,day:bucketDay(),error:''})
+      this.renderMenu()
+    } catch (err) {
+      if (n === this.serial) this.setData({loading:false,error:err.message || String(err)})
+    }
+  },
+  renderMenu() {
+    const state = this.snapshot, person = this.data.people[this.data.personIndex]
+    if (!state || !person) { this.setData({personName:'',preference:'',cards:[],orders:[]}); return }
+    const orders = ordersFor(state,person.id)
+    const pending = orders.filter(o => ['ordered','brewing','needs_review'].includes(o.status) && o.mode === 'xbloom')
+    const query = this.data.query.trim().toLowerCase()
+    const recs = this.recs[person.id] || []
+    const byId = new Map(recs.map(r => [String(r.bean_id),r]))
+    let beans = this.data.scope === 'taste' ? recs.map(r => get(state.beans,r.bean_id)).filter(b => b && b.remaining_grams >= 8) :
+      this.data.scope === 'daily' && !query ? today(state.beans) : state.beans.filter(b => b.remaining_grams > 0)
+    if (query) beans = state.beans.filter(b => b.remaining_grams > 0 &&
+      [b.roaster,b.name,b.origin,b.process,b.variety,b.flavor].some(value => String(value || '').toLowerCase().includes(query)))
+    let filters = []
+    const selected = {...this.data.selected}
+    const day = bucketDay()
+    if (this.data.scope === 'all') {
+      const stocked = state.beans.filter(b => b.remaining_grams > 0)
+      filters = Object.entries(facets).map(([key,label]) => {
+        const values = [...new Set(stocked.map(b => facetValue(b,key)))].sort((a,b) => {
+          if (a === '未填写') return 1
+          if (b === '未填写') return -1
+          return a.localeCompare(b,'zh')
+        })
+        if (!values.includes(selected[key])) delete selected[key]
+        return {key,label,options:['不限',...values],index:selected[key] ? values.indexOf(selected[key])+1 : 0}
+      })
+      beans = beans.filter(b => Object.entries(selected).every(([key,value]) => facetValue(b,key) === value))
+      if (this.data.ageIndex) {
+        const option = ageOptions[this.data.ageIndex]
+        beans = beans.filter(b => {
+          const age = roastAgeDays(b.roast_date,day)
+          return option.unknown ? age === null : age !== null && age > option.days
+        })
+      }
+      beans.sort((a,b) => [a.roaster,a.name].join(' ').localeCompare([b.roaster,b.name].join(' ')))
+    }
+    const cards = beans.map(b => {
+      const rec = this.data.scope === 'taste' && !query ? byId.get(String(b.id)) : null
+      const existing = pending.find(o => same(o.bean_id,b.id))
+      return { id:b.id,roaster:b.roaster,title:b.name,origin:[b.origin,b.process,b.variety].filter(Boolean).join(' · '),
+        roastDate:b.roast_date || '',age:roastAgeDays(b.roast_date,day),flavor:b.flavor,story:rec?.story || '',reason:rec?.reason || '', canOrder:b.remaining_grams >= 8,
+        existing:existing?.id || '', statusLabel:existing?.statusLabel || '' }
+    })
+    const profile = state.preferences.find(p => same(p.person_id,person.id))
+    const waiting = orders.filter(o => o.status === 'ordered')
+    this.setData({ cards,orders:waiting,activeOrders:waiting.length,filters,selected,filtered:Object.keys(selected).length>0 || this.data.ageIndex>0,personName:person.name,hasAI:!!this.recs[person.id],
+      preference:profile?.preference_text || '' })
+  },
+  choosePerson(e) {
+    if (this.data.busy) return
+    wx.setStorageSync(this.selectionKey,this.data.people[Number(e.detail.value)].id)
+    this.setData({personIndex:Number(e.detail.value),editingPreference:false,notice:'',error:''})
+    this.renderMenu()
+  },
+  chooseScope(e) {
+    if (this.data.busy) return
+    this.setData({scope:e.currentTarget.dataset.scope,query:'',notice:'',error:'',editingPreference:false})
+    this.renderMenu()
+  },
+  search(e) {
+    this.setData({query:e.detail.value,scope:'all',notice:''})
+    this.renderMenu()
+  },
+  chooseFilter(e) {
+    const key = e.currentTarget.dataset.key
+    const filter = this.data.filters.find(f => f.key === key)
+    const index = Number(e.detail.value)
+    const selected = {...this.data.selected}
+    if (index) selected[key] = filter.options[index]
+    else delete selected[key]
+    this.setData({selected})
+    this.renderMenu()
+  },
+  clearFilters() {
+    this.setData({selected:{},query:'',ageIndex:0})
+    this.renderMenu()
+  },
+  chooseAge(e) {
+    this.setData({ageIndex:Number(e.detail.value)})
+    this.renderMenu()
+  },
+  openHistory() {
+    const person = this.data.people[this.data.personIndex]
+    wx.navigateTo({url:'/pages/order-history/index?person_id='+encodeURIComponent(person.id)})
+  },
+  async aiMenu() {
+    if (this.data.busy) return
+    const person = this.data.people[this.data.personIndex]
+    this.setData({busy:'根据口味选豆',error:'',notice:''})
+    try {
+      const response = await recommend({state:this.snapshot,person_id:person.id})
+      if (!Array.isArray(response?.items)) throw Error('没有收到可读取的推荐。')
+      this.recs[person.id] = response.items
+      this.setData({scope:'taste',query:''})
+      this.renderMenu()
+    } catch (err) { this.setData({error:err.message || String(err)}) }
+    finally { this.setData({busy:''}) }
+  },
+  async order(e) {
+    if (this.data.busy) return
+    const bean = get(this.snapshot.beans,e.currentTarget.dataset.id)
+    if (!bean || bean.remaining_grams < 8) return
+    const person = this.data.people[this.data.personIndex]
+    const bank = this.snapshot.viewer.account || getApp().globalData.cloudEnv
+    const draftKey = ['coffee-pending-order',bank,person.id,bean.id].join(':')
+    this.setData({busy:'正在点单',error:'',notice:''})
+    try {
+      let request = wx.getStorageSync(draftKey)
+      if (!request) { request = store.requestId(); wx.setStorageSync(draftKey,request) }
+      const o = await store.createOrder({request_id:request,bean_id:bean.id,person_id:person.id,mode:'xbloom'})
+      wx.removeStorageSync(draftKey)
+      this.snapshot.orders = [o, ...this.snapshot.orders.filter(old => !same(o.id,old.id))]
+      this.renderMenu()
+      this.setData({notice:'已为' + person.name + '点好「' + bean.name + '」'})
+      wx.showModal({confirmColor:'#49666b',title:'点单成功',content:bean.name + ' · ' + (statusLabels[o.status] || o.status),
+        confirmText:'查看点单',cancelText:'继续选豆',success:r => {if (r.confirm) {this.setData({scope:'orders',query:''});this.renderMenu()}}})
+    } catch (err) { this.setData({error:err.message || String(err)}) }
+    finally { this.setData({busy:''}) }
+  },
+  cancelOrder(e) {
+    if (this.data.busy) return
+    const id = e.currentTarget.dataset.id
+    wx.showModal({confirmColor:'#49666b',title:'取消这份订单？',content:get(this.data.orders,id)?.title || '',confirmText:'确认取消',
+      success:async r => {
+        if (!r.confirm || this.data.busy) return
+        this.setData({busy:'取消点单',error:'',notice:''})
+        try {
+          const updated = await store.cancelOrder({id})
+          this.snapshot.orders = this.snapshot.orders.map(o => same(o.id,id) ? updated : o)
+          this.renderMenu()
+          this.setData({notice:'订单已取消'})
+        } catch (err) { this.setData({error:err.message || String(err)}) }
+        finally { this.setData({busy:''}) }
+      }})
+  },
+  editProfile(e) {
+    const adding = e.currentTarget.dataset.mode === 'add'
+    this.createKey = adding ? store.requestId() : null
+    this.setData({editingPreference:true,adding,editName:adding ? '' : this.data.personName,
+      editTaste:adding ? '' : this.data.preference,notice:'',error:''})
+  },
+  closeProfile() { this.setData({editingPreference:false}) },
+  typeName(e) { this.setData({editName:e.detail.value}) },
+  typePref(e) { this.setData({editTaste:e.detail.value}) },
+  async savePref() {
+    if (this.data.busy) return
+    const name = this.data.editName.trim()
+    if (!name) { this.setData({error:'请填写昵称'}); return }
+    this.setData({busy:'保存用户',error:'',notice:''})
+    try {
+      const fields = {name,preference_text:this.data.editTaste}
+      const saved = this.data.adding
+        ? await store.createProfile({...fields,request_id:this.createKey})
+        : await store.savePreference({...fields,person_id:this.data.people[this.data.personIndex].id})
+      wx.setStorageSync(this.selectionKey,saved.person_id)
+      delete this.recs[saved.person_id]
+      this.setData({editingPreference:false,notice:'已保存「'+name+'」的用户资料'})
+      await this.reload()
+    } catch (err) { this.setData({error:err.message || String(err)}) }
+    finally { this.setData({busy:''}) }
+  },
+  async removeProfile() {
+    if (this.data.busy || !this.data.isOperator) return
+    const person = this.data.people[this.data.personIndex]
+    const answer = await new Promise(resolve => wx.showModal({confirmColor:'#49666b',title:'删除「'+person.name+'」？',
+      content:'从点单用户中移除，已有订单和品饮记录保留原署名。',confirmText:'删除用户',success:resolve,fail:()=>resolve({})}))
+    if (!answer.confirm) return
+    this.setData({busy:'删除用户',error:'',notice:''})
+    try {
+      await store.removeProfile({person_id:person.id})
+      wx.removeStorageSync(this.selectionKey)
+      delete this.recs[person.id]
+      this.setData({editingPreference:false,notice:'已删除用户「'+person.name+'」'})
+      await this.reload()
+    } catch (err) { this.setData({error:err.message || String(err)}) }
+    finally { this.setData({busy:''}) }
+  },
+  openStudio(e) {
+    if (!this.data.isOperator) return
+    const id = e.currentTarget.dataset.order
+    wx.navigateTo({url:'/pages/studio/index' + (id ? '?order_id='+encodeURIComponent(id) : '')})
+  },
+  openRecords(e) { const id=e.currentTarget.dataset.id; wx.navigateTo({url:'/pages/records/index'+(id ? '?brew_id='+encodeURIComponent(id) : '')}) },
+  openInventory() { if (this.data.isOperator) wx.navigateTo({url:'/pages/inventory/index'}) },
+  onShareAppMessage() { return {title:'今日咖啡豆单',path:'/pages/menu/index'} },
+})

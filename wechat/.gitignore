@@ -1,0 +1,6 @@
+project.private.config.json
+node_modules/
+cloudfunctions/plan/generated/
+miniprogram/config.private.js
+
+cloudfunctions/brewKnowledge/generated/

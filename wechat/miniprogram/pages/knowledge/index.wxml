@@ -1,0 +1,73 @@
+<view class="wrap">
+  <view class="gallery-heading"><view class="gallery-copy"><view class="title">经验库管理</view>
+    <view wx:if="{{historyView}}" class="muted">当前版 · {{historyItems[0].title}}</view>
+    <view wx:else class="muted">{{version}}<text wx:if="{{editor}}"> · {{editor}} 发布</text></view></view>
+    <view class="gallery-art art-window art-settings"><image class="art-image" src="/art/settings.jpg" mode="widthFix"/></view>
+  </view>
+  <view wx:if="{{error}}" class="error" role="alert">{{error}}
+    <button wx:if="{{editing}}" size="mini" bindtap="copy">复制修改</button>
+    <button size="mini" bindtap="load" disabled="{{busy}}">重新载入</button></view>
+  <view wx:if="{{notice}}" class="notice" role="status">{{notice}}</view>
+  <view wx:if="{{busy}}" class="muted">正在处理…</view>
+  <block wx:if="{{allowed}}">
+    <button wx:if="{{canUpgrade && !historyView && !editing}}" size="mini" disabled="{{busy}}" bindtap="upgrade">启用经验库 v1.9.9</button>
+    <view wx:if="{{historyView === 'list'}}" class="card">
+      <view class="name">版本历史</view>
+      <button size="mini" disabled="{{busy}}" bindtap="load">返回编辑器</button>
+      <button class="paragraph" wx:for="{{historyItems}}" wx:key="revision" disabled="{{busy}}" data-revision="{{item.revision}}" bindtap="showVersion">
+        <view>{{item.title}}{{index === 0 ? ' · 当前版' : ''}}</view>
+        <view class="muted">{{item.editor}} {{item.time}}</view><view wx:if="{{item.note}}">{{item.note}}</view>
+      </button>
+      <button wx:if="{{historyMore}}" size="mini" disabled="{{busy}}" data-more="1" bindtap="historyPage">更早版本</button>
+    </view>
+    <view wx:elif="{{historyView === 'detail'}}" class="card">
+      <view class="name">{{selected.title}}</view>
+      <view class="muted">{{selected.editor}} {{selected.time}}</view>
+      <view wx:if="{{selected.note}}">{{selected.note}}</view>
+      <view class="row">
+        <button size="mini" disabled="{{busy}}" bindtap="backToHistory">版本列表</button>
+        <button wx:if="{{selected.revision > 0}}" size="mini" disabled="{{busy}}" data-with="previous" bindtap="compareVersion">对比上一版</button>
+        <button wx:if="{{canRestore}}" size="mini" disabled="{{busy}}" data-with="current" bindtap="compareVersion">对比当前版</button>
+        <button wx:if="{{canRestore}}" size="mini" disabled="{{busy}}" bindtap="restore">恢复此版</button>
+      </view>
+      <block wx:if="{{comparison}}">
+        <view class="section">{{comparison}}</view>
+        <view wx:if="{{!blocks.length}}" class="muted">两个版本正文相同</view>
+        <view wx:for="{{blocks}}" wx:key="oldLine" class="delta">
+          <block wx:if="{{item.removedCount}}"><view class="muted">原文 · 第 {{item.oldLine}} 行起</view><text class="passage" selectable>{{item.removed || '（空行）'}}</text></block>
+          <block wx:if="{{item.addedCount}}"><view class="muted">改后 · 第 {{item.newLine}} 行起</view><text class="passage" selectable>{{item.added || '（空行）'}}</text></block>
+        </view>
+        <button size="mini" bindtap="exitComparison">查看本版正文</button>
+      </block>
+      <text wx:else class="passage" selectable>{{versionText}}</text>
+    </view>
+    <view wx:elif="{{editing}}" class="card">
+      <view class="name">{{preview ? '核对本次修改' : (before ? '编辑段落' : '新增段落')}}</view>
+      <block wx:if="{{preview}}">
+        <view class="section">原文</view><text class="passage" selectable>{{before || '（新增）'}}</text>
+        <view class="section">发布后</view><text class="passage" selectable>{{after || '（删除这一段）'}}</text>
+        <input class="field" placeholder="修改说明（选填）" maxlength="120" value="{{summary}}" bindinput="summaryInput" disabled="{{busy}}"/>
+        <button class="primary" disabled="{{busy}}" bindtap="publish">发布修改</button>
+        <button disabled="{{busy}}" bindtap="resume">返回编辑</button>
+      </block>
+      <block wx:else>
+        <textarea class="field" value="{{after}}" maxlength="-1" bindinput="input" disabled="{{busy}}" placeholder="填写通用拟方经验"/>
+        <button class="primary" disabled="{{busy || before === after}}" bindtap="preview">预览修改</button>
+        <button disabled="{{busy}}" bindtap="close">放弃本次编辑</button>
+      </block>
+    </view>
+    <block wx:else>
+      <view class="card">
+        <picker range="{{sections}}" value="{{section}}" bindchange="pickSection"><view class="field">{{sections[section]}} ›</view></picker>
+        <input class="field" value="{{query}}" placeholder="搜索经验，如「五段提 E」" bindinput="search"/>
+        <view class="row"><button size="mini" disabled="{{busy}}" bindtap="add">新增段落</button>
+          <button size="mini" disabled="{{busy}}" bindtap="historyPage">版本历史</button>
+          <button wx:if="{{revision}}" size="mini" disabled="{{busy}}" bindtap="restore">恢复上一版</button></view>
+      </view>
+      <view class="card">
+        <view wx:if="{{!rows.length}}" class="muted">没有匹配的段落</view>
+        <button wx:for="{{rows}}" wx:key="index" class="paragraph" data-index="{{item.index}}" bindtap="edit" disabled="{{busy}}">{{item.excerpt}}</button>
+      </view>
+    </block>
+  </block>
+</view>

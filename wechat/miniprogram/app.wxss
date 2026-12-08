@@ -1,0 +1,70 @@
+@import "styles/rounded-font.wxss";
+page {
+  --canvas:#b7b0ac;
+  --linen:#d6d1c8;
+  --paper:#ece8df;
+  --surface:#f6f2e8;
+  --ink:#393936;
+  --muted:#555951;
+  --rule:#d8d5cc;
+  --wheat:#d4c5a5;
+  --blue-ink:#35464a;
+  --accent:#49666b;
+  --rose:#efdeda;
+  --berry:#825855;
+  --mist:#e1e7ec;
+  --radius:32rpx;
+  --display:Baskerville,Georgia,"Songti SC","Noto Serif CJK SC","Noto Serif SC",serif;
+  --sans:"Brewflow Round",ui-rounded,"PingFang SC","Noto Sans CJK SC",sans-serif;
+  background:#acafb6;
+  color:var(--ink);
+  font:28rpx/1.65 var(--sans);
+  font-variant-numeric:tabular-nums;
+}
+.wrap,.work,.records {box-sizing:border-box;max-width:850px;margin:0 auto;padding:36rpx 30rpx 76rpx}
+.title,.headline,.heading,.name,.section {font-family:var(--sans);font-weight:600;overflow-wrap:anywhere}
+.title,.headline {font-size:49rpx;line-height:1.25;margin:8rpx 0 28rpx}
+.name,.heading {font-size:35rpx;line-height:1.4;margin:0 0 12rpx}
+.section {font-size:30rpx;line-height:1.45;margin:28rpx 0 10rpx}
+.card,.panel {background:var(--linen);border-radius:var(--radius);padding:26rpx;margin:16rpx 0;overflow-wrap:anywhere}
+.muted,.sub,.kicker {color:var(--muted);font-size:25rpx;line-height:1.6}
+.card form {margin:24rpx 0 14rpx}
+.card navigator {padding:10rpx 0}
+.row {display:flex;gap:16rpx;align-items:center;flex-wrap:wrap}
+.field,.control,.area {display:block;box-sizing:border-box;width:100%;min-height:82rpx;margin:10rpx 0 20rpx;padding:17rpx 20rpx;background:var(--paper);border:1rpx solid var(--rule);border-radius:22rpx;font:28rpx/1.5 var(--sans);overflow-wrap:anywhere}
+input.field {height:82rpx}
+textarea.field {height:146rpx}
+button {box-sizing:border-box;font:28rpx/1.55 var(--sans);padding:18rpx 22rpx;color:var(--blue-ink);background:var(--wheat);border-radius:64rpx;overflow-wrap:anywhere}
+button::after {border:0}
+button.primary,button.main {color:var(--surface);background:var(--accent)}
+button.quiet {background:var(--paper);color:var(--accent)}
+button[disabled] {opacity:.65}
+.notice,.message {margin:16rpx 0;padding:16rpx 22rpx;border-radius:22rpx;background:var(--linen)}
+.error {color:#724c49;background:var(--rose);border-radius:22rpx;padding:14rpx 20rpx}
+.figures {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16rpx 22rpx;margin:20rpx 0;padding:20rpx;border-radius:24rpx;background:var(--paper)}
+.figure-label {display:block;color:var(--muted);font-size:24rpx}
+.figure-value {display:block;font:600 39rpx/1.35 var(--sans);font-variant-numeric:tabular-nums}
+
+.gallery-heading {display:flex;align-items:center;justify-content:space-between;gap:24rpx;margin-bottom:24rpx;padding:20rpx 22rpx 20rpx 32rpx;background:var(--surface);border-radius:var(--radius)}
+.gallery-copy {min-width:0;flex:1}
+.gallery-copy .title,.gallery-copy .headline {margin:0;font:500 49rpx/1.22 var(--display);color:var(--blue-ink)}
+.gallery-art {display:block;flex:none;width:34%;height:auto;border-radius:18rpx}
+
+.cover {display:flex;align-items:center;gap:24rpx;padding:16rpx;margin-bottom:20rpx;background:var(--surface);border-radius:var(--radius);overflow:hidden}
+.cover-photo {display:block;flex:none;width:51%;height:auto;border-radius:22rpx}
+.cover-caption {min-width:0;flex:1}
+.wordmark {color:var(--accent);font:400 50rpx/1.1 var(--display);letter-spacing:-.035em}
+.byline {margin-top:6rpx;font-size:22rpx;line-height:1.5;color:var(--muted)}
+.cover-title {margin:16rpx 0 2rpx;font:500 31rpx/1.35 var(--display);color:var(--ink)}
+.cover-date {font-size:23rpx;color:var(--muted)}
+
+.gallery-heading .kicker {color:var(--blue-ink)}
+.art-window {overflow:hidden}
+.art-image {display:block;width:var(--art-width);margin:var(--art-trim)}
+.art-menu {--art-width:100.67%;--art-trim:-1.12% -0.34% -0.56% -0.34%}
+.art-studio {--art-width:105.35%;--art-trim:-11.18% -2.11% -2.92% -3.24%}
+.art-inventory {--art-width:103.01%;--art-trim:-3.96% -1.43% -1.74% -1.58%}
+.art-records {--art-width:105.86%;--art-trim:-2.77% -2.77% -2.28% -3.09%}
+.art-order-history {--art-width:103.17%;--art-trim:-2.22% -1.59% -1.43% -1.59%}
+.art-settings {--art-width:105.01%;--art-trim:-3.39% -2.58% -1.94% -2.42%}
+.art-order {--art-width:100%;--art-trim:0}

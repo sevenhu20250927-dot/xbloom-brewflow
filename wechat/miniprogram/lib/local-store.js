@@ -1,0 +1,299 @@
+// The cloud function includes an identical copy of this domain module since
+// DevTools uploads the mini program and each function as separate packages.
+const tables = ['beans', 'orders', 'recipes', 'brews', 'feedback', 'experiences', 'preferences']
+const defaultName = 'xbloomUser'
+
+function check(condition, message) {
+  if (!condition) throw new Error(message)
+}
+function text(value, max = 300) {
+  check(value == null || typeof value === 'string', '请填写文字')
+  const result = (value || '').trim()
+  check(result.length <= max, '文字太长')
+  return result
+}
+function number(value, name, max = 1000000) {
+  check((typeof value === 'number' || typeof value === 'string' && value.trim()) &&
+    Number.isFinite(Number(value)) && Number(value) >= 0 && Number(value) <= max, name + '无效')
+  return Number(value)
+}
+function id(value) {
+  const s = String(value == null ? '' : value)
+  check(/^[a-zA-Z0-9_-]{1,100}$/.test(s), '无效的记录编号')
+  return s
+}
+function mode(value) {
+  check(['xbloom', 'grind_own', 'manual'].includes(value), '制作方式无效')
+  return value
+}
+async function person(db, viewer, value, allowArchived = false) {
+  const raw = value == null ? viewer.person_id : value
+  const owner = ['1','2'].includes(String(raw)) ? Number(raw) : id(raw)
+  check(viewer.role === 'operator' || owner === viewer.person_id, '只能操作本人记录')
+  const profile = await db.get('preferences',String(owner))
+  check(owner === 1 || owner === 2 || profile, '品饮人无效')
+  check(allowArchived || !profile?.archived, '该用户已删除')
+  return owner
+}
+function operator(viewer) {
+  check(viewer.role === 'operator', '此操作仅制作人可用')
+}
+function fields(src, keys) {
+  const out = {}
+  keys.forEach(key => { if (src[key] !== undefined) out[key] = src[key] })
+  return out
+}
+function publicBean(bean) {
+  return fields(bean, ['id','name','roaster','origin','process','flavor','roast_date','ag_color',
+    'ag_estimated','remaining_grams','variety','roast_level','storage_state','created_at','updated_at'])
+}
+async function state(db, viewer) {
+  const all = await Promise.all(tables.map(key => db.all(key)))
+  const s = { viewer }
+  tables.forEach((key,i) => { s[key] = all[i].sort((a,b) => String(b.created_at || '').localeCompare(String(a.created_at || ''))) })
+  const names = new Map([[1, defaultName]])
+  const secondName = viewer.scope === 'cloud' ? '湧哥' : '品饮人 2'
+  if (viewer.scope === 'cloud' || [...s.orders,...s.feedback,...s.brews].some(row => row.person_id === 2)) names.set(2,secondName)
+  for (const profile of s.preferences) {
+    names.set(profile.person_id, profile.name || (profile.person_id === 2 ? secondName : defaultName))
+  }
+  const archived = new Set(s.preferences.filter(p => p.archived).map(p => p.person_id))
+  s.people = Array.from(names, ([id,name]) => ({id,name,archived:archived.has(id)}))
+  if (viewer.role === 'operator' && archived.has(viewer.person_id)) {
+    s.viewer = {...viewer,person_id:s.people.find(p => !p.archived)?.id || null}
+  }
+  s.brews = s.brews.map(b => {
+    const {samples, events, trace_refs, ...summary} = b.observations || {}
+    return Object.assign({},b,{observations:summary})
+  })
+  if (viewer.role === 'operator') return s
+  s.people = s.people.filter(p => p.id === viewer.person_id)
+  s.beans = s.beans.map(publicBean)
+  s.orders = s.orders.filter(o => o.person_id === viewer.person_id)
+  const ownOrders = new Set(s.orders.map(o => o.id))
+  s.brews = s.brews.filter(b => ownOrders.has(b.order_id)).map(b => fields(b, [
+    'id','order_id','bean_id','recipe_id','mode','status','created_at','finished_at'
+  ]))
+  const visibleCups = new Set(s.brews.map(b => b.id))
+  s.feedback = s.feedback.filter(f => f.person_id === viewer.person_id && visibleCups.has(f.brew_id))
+  s.preferences = s.preferences.filter(p => p.person_id === viewer.person_id)
+  s.recipes = []
+  s.experiences = []
+  return s
+}
+async function required(db, key, value) {
+  const row = await db.get(key, id(value))
+  check(row, '关联记录不存在')
+  return row
+}
+function requestKey(p) {
+  const key = id(p.request_id)
+  check(key.length <= 64,'请求编号过长')
+  return key
+}
+async function pendingOrder(db, owner, use, beanId) {
+  const entry = await db.get('open_orders',owner+'-'+use+'-'+beanId)
+  const order = entry && await db.get('orders',entry.order_id)
+  return order && order.person_id === owner && order.mode === use && order.bean_id === beanId &&
+    ['ordered','brewing','needs_review'].includes(order.status) ? order : null
+}
+async function apply(db, action, p, viewer) {
+  check(p && typeof p === 'object' && !Array.isArray(p), '请求无效')
+  const now = new Date().toISOString()
+  if (action === 'saveBean' || action === 'importBean') {
+    operator(viewer)
+    const externalId = action === 'importBean' ? id(p.id) : null
+    if (externalId) {
+      const previousImport = await db.get('beans',externalId)
+      if (previousImport) return previousImport
+    }
+    const prev = !externalId && p.id ? await required(db, 'beans', p.id) : null
+    if (prev && p.expected_updated_at !== undefined) {
+      check(prev.updated_at === p.expected_updated_at,'这支豆刚有变更，请刷新库存后再保存')
+    }
+    const a = Object.assign({}, prev || {}, p)
+    const name = text(a.name)
+    check(name, '请填写豆名')
+    const unknownTotal = a.total_grams === null && (externalId !== null || prev && prev.total_grams === null)
+    const total = unknownTotal ? null : number(a.total_grams, '总克数')
+    const remaining = number(a.remaining_grams, '剩余克数', total == null ? 1000000 : total)
+    const agProvided = a.ag_color != null && a.ag_color !== ''
+    const ag = agProvided ? number(a.ag_color, 'AG 色值', 150) : 90
+    const estimated = !agProvided || a.ag_estimated !== false
+    const bean = {...(prev || {}), id: prev ? prev.id : externalId || db.newId(), name, total_grams: total, remaining_grams: remaining,
+      ag_color: ag, ag_estimated: estimated, created_at: prev ? prev.created_at : now, updated_at: now}
+    for (const k of ['roaster','origin','process','flavor','roast_date','variety','roast_level','storage_state']) bean[k] = text(a[k], 1200)
+    if (a.price_total != null && a.price_total !== '') bean.price_total = number(a.price_total, '总价')
+    return db.put('beans',bean)
+  }
+  if (action === 'createOrder') {
+    const owner = await person(db,viewer,p.person_id)
+    const k = requestKey(p)
+    const orderId = 'p' + owner + '-' + k
+    const beanId = id(p.bean_id)
+    const use = mode(p.mode)
+    const alias = await db.get('order_requests',orderId)
+    const old = await db.get('orders',alias ? alias.order_id : orderId)
+    if (old) {
+      const receipt = alias?.bean_id ? alias : await db.get('order_requests',old.id) || old
+      check(receipt.bean_id === beanId && receipt.mode === use,'请求编号已用于其他订单')
+      check(viewer.role === 'operator' || old.person_id === viewer.person_id,'订单归属已变更，请刷新豆单')
+      return old
+    }
+    const bean = await required(db,'beans',beanId)
+    check(bean.remaining_grams >= 8,'余量不足一份 8 g，请先核对库存')
+    const pendingKey = owner+'-'+use+'-'+beanId
+    const pending = await pendingOrder(db,owner,use,beanId)
+    if (pending) {
+      await db.put('order_requests',{id:orderId,order_id:pending.id,bean_id:beanId,mode:use})
+      return pending
+    }
+    await db.put('open_orders',{id:pendingKey,order_id:orderId})
+    return db.put('orders',{id:orderId, bean_id:beanId, person_id:owner, mode:use, status:'ordered',created_at:now})
+  }
+  if (action === 'updateOrder') {
+    operator(viewer)
+    const order = await required(db,'orders',p.id)
+    check(order.status === 'ordered','只能编辑待制作订单')
+    const revision = order.revision || 0
+    check(p.expected_revision === revision,'订单已变更，请重新打开编辑')
+    const owner = await person(db,viewer,p.person_id)
+    const bean = await required(db,'beans',p.bean_id)
+    const use = mode(p.mode)
+    const note = text(p.note,500)
+    check(bean.remaining_grams >= 8,'余量不足一份 8 g，请更换豆子')
+    const pending = await pendingOrder(db,owner,use,bean.id)
+    check(!pending || pending.id === order.id,'这位点单人已有相同豆子和制作方式的订单')
+    // Preserve the first create request even if the order changes beans or moves to another person.
+    if (!revision) await db.put('order_requests',{id:order.id,order_id:order.id,bean_id:order.bean_id,mode:order.mode})
+    await db.put('open_orders',{id:owner+'-'+use+'-'+bean.id,order_id:order.id})
+    return db.put('orders',{...order,bean_id:bean.id,person_id:owner,mode:use,note,revision:revision+1})
+  }
+  if (action === 'cancelOrder') {
+    const o = await required(db,'orders',p.id)
+    await person(db,viewer,o.person_id,true)
+    check(['ordered','cancelled'].includes(o.status),'订单已经开始制作')
+    if (o.status === 'cancelled') return o
+    check(p.expected_revision == null || p.expected_revision === (o.revision || 0),'订单已变更，请重新核对')
+    return db.put('orders',Object.assign({},o,{status:'cancelled'}))
+  }
+  if (action === 'saveRecipe') {
+    operator(viewer)
+    const bean = await required(db,'beans',p.bean_id)
+    const use = mode(p.mode)
+    check(p.payload && typeof p.payload === 'object' && !Array.isArray(p.payload),'缺少配方')
+    const title = text(p.title)
+    check(title,'请填写配方名称')
+    const parent = p.parent_id ? await required(db, 'recipes', p.parent_id) : null
+    check(!parent || parent.bean_id === bean.id && parent.mode === use,'母配方与本杯不符')
+    const rid = p.request_id ? requestKey(p) : db.newId()
+    const existing = await db.get('recipes',rid)
+    if (existing) {
+      check(existing.bean_id === bean.id && existing.mode === use && existing.title === title &&
+        JSON.stringify(existing.payload) === JSON.stringify(p.payload),'请求编号已用于其他配方')
+      return existing
+    }
+    return db.put('recipes', {id:rid, bean_id:bean.id, mode:use, title, payload:p.payload,
+      rationale:p.rationale || [], risks:p.risks || [], evidence:p.evidence || [], goal:text(p.goal,4000),
+      source:text(typeof p.source === 'string' ? p.source : (p.provider || ''),320),
+      provenance:text(p.provenance,1600), parent_id:parent ? parent.id : null, created_at:now})
+  }
+  if (action === 'beginBrew') {
+    operator(viewer)
+    const brewId = requestKey(p)
+    const existing = await db.get('brews',brewId)
+    const beanId = id(p.bean_id), recipeId = id(p.recipe_id)
+    const orderId = p.order_id == null || p.order_id === '' ? null : id(p.order_id)
+    const use = mode(p.mode)
+    if (existing) {
+      check(existing.bean_id === beanId && existing.recipe_id === recipeId && existing.order_id === orderId &&
+        existing.mode === use,'请求编号已用于其他杯次')
+      return existing
+    }
+    const bean = await required(db,'beans',beanId)
+    const r = await required(db,'recipes',recipeId)
+    check(r.bean_id === beanId && r.mode === use,'配方、豆子或制作方式不符')
+    const dose = r.payload && r.payload.doseGrams
+    check(Number.isInteger(dose) && dose >= 8 && dose <= 18,'本杯粉量须为 8–18 g，请重新选方')
+    check(bean.remaining_grams >= dose,'库存不足本杯粉量，请重新选方')
+    let owner
+    if (orderId) {
+      const o = await required(db,'orders',orderId)
+      check(o.bean_id === beanId && o.mode === use && o.status === 'ordered','订单与本杯不符或已开始制作')
+      check((p.expected_revision || 0) === (o.revision || 0),'订单已修改，请重新接单并审核配方')
+      owner = o.person_id
+      await db.put('orders',Object.assign({},o,{status:'brewing',brew_id:brewId}))
+    } else owner = await person(db,viewer,p.person_id)
+    return db.put('brews',{id:brewId, bean_id:beanId, recipe_id:recipeId, order_id:orderId, person_id:owner,
+      mode:use,status:'brewing',observations:{},consumption_g:null,created_at:now})
+  }
+  if (action === 'finishBrew') {
+    operator(viewer)
+    const b = await required(db,'brews',p.id)
+    check(['completed','failed','needs_review'].includes(p.status),'未知的杯次结果')
+    const grams = p.consumption_g == null || p.consumption_g === '' ? null : number(p.consumption_g,'实际耗豆')
+    if (['completed','failed'].includes(b.status)) {
+      check(b.status === p.status,'本杯已经结算，不能重复更改结果')
+      if (grams === null || b.consumption_g === grams) return b
+      check(b.consumption_g === null,'本杯耗豆已结算，不能重复改扣')
+    }
+    const obs = Object.assign({}, b.observations || {}, p.observations || {})
+    check(obs && typeof obs === 'object' && !Array.isArray(obs), '过程记录无效')
+    const order = b.order_id ? await required(db,'orders',b.order_id) : null
+    if (p.status !== 'needs_review' && grams !== null && grams > 0) {
+      const bean = await required(db,'beans',b.bean_id)
+      check(bean.remaining_grams >= grams,'库存不足以扣除实际耗豆，请核对')
+      await db.put('beans',Object.assign({},bean,{remaining_grams:Math.round((bean.remaining_grams-grams)*1000)/1000,updated_at:now}))
+    }
+    if (order) await db.put('orders',Object.assign({},order,{status:p.status}))
+    return db.put('brews',Object.assign({},b,{status:p.status,observations:obs,
+      consumption_g:p.status === 'needs_review' ? null : grams, finished_at:now}))
+  }
+  if (action === 'saveFeedback') {
+    const owner = await person(db,viewer,p.person_id)
+    const b = await required(db,'brews',p.brew_id)
+    if (viewer.role !== 'operator') {
+      const o = await required(db,'orders',b.order_id)
+      check(o.person_id === owner,'只能反馈自己的杯次')
+    }
+    check(b.status === 'completed' || b.status === 'needs_review','本杯尚未出杯或制作失败')
+    const fk = b.id+'-p'+owner
+    const old = await db.get('feedback',fk)
+    const score = p.score == null || p.score === '' ? null : number(p.score,'评分',10)
+    const words = text(p.text,4000), next = text(p.next_idea,2000)
+    check(words || next || score !== null,'请先填写品饮感受、评分或下次想法')
+    return db.put('feedback',{id:fk, brew_id:b.id, bean_id:b.bean_id, person_id:owner, score,text:words,next_idea:next,
+      revision:old ? old.revision+1 : 1, created_at:old ? old.created_at : now,updated_at:now})
+  }
+  if (action === 'createProfile' || action === 'savePreference') {
+    const creating = action === 'createProfile'
+    if (creating) operator(viewer)
+    const owner = creating ? 'u-'+requestKey(p) : await person(db,viewer,p.person_id)
+    const prev = await db.get('preferences',String(owner))
+    const note = text(p.preference_text,2000)
+    const name = p.name === undefined ? prev?.name : text(p.name,40)
+    if (creating || p.name !== undefined) check(name,'请填写昵称')
+    if (creating && prev) {
+      check(!prev.archived && prev.name === name && prev.preference_text === note,'该创建请求已经使用')
+      return prev
+    }
+    const profile = {id:String(owner),person_id:owner,preference_text:note,updated_at:now}
+    if (name) profile.name = name
+    return db.put('preferences',profile)
+  }
+  if (action === 'removeProfile') {
+    operator(viewer)
+    const owner = await person(db,viewer,p.person_id,true)
+    const prev = await db.get('preferences',String(owner))
+    return db.put('preferences',{...prev,id:String(owner),person_id:owner,archived:true,updated_at:now})
+  }
+  if (action === 'saveExperience') {
+    operator(viewer)
+    const b = await required(db,'brews',p.brew_id)
+    const note = text(p.text,4000)
+    check(note,'请填写经验')
+    return db.put('experiences',{id:db.newId(),bean_id:b.bean_id,brew_id:b.id,text:note,created_at:now})
+  }
+  throw new Error('未知操作')
+}
+module.exports = {tables, state, apply}

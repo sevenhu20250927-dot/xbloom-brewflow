@@ -1,0 +1,4 @@
+<view class="guide">
+  <view class="hint">点图放大，双指缩放</view>
+  <image class="chart" src="./skeletons-v197.png" mode="widthFix" bindtap="zoom" show-menu-by-longpress="{{true}}" aria-label="尹壹壹经验库 v1.9.7 七套冲煮骨架选型流程图，点图放大"/>
+</view>

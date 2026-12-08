@@ -1,0 +1,12 @@
+.home {box-sizing:border-box;max-width:850px;margin:0 auto;padding:24rpx}
+.home .cover,.home .gallery-heading {box-sizing:border-box;height:216rpx;margin:0 0 22rpx}
+.home .gallery-heading {background:var(--linen);box-shadow:inset 0 0 0 2rpx var(--canvas)}
+.home .kicker {margin-bottom:8rpx}
+.pressed {opacity:.84}
+.credit {color:var(--ink);font-size:23rpx;line-height:1.55;text-align:center;padding:4rpx 0 20rpx}
+.home .cover {position:relative;padding-right:30%;gap:18rpx}
+.home .cover-photo {width:172rpx}
+.cover-portrait {position:absolute;top:0;right:0;bottom:0;width:30%;overflow:hidden}
+.cover-portrait image {display:block;width:100%;height:100%}
+.cover-portrait::after {content:"";position:absolute;inset:0;background:linear-gradient(to right,#f6f2e8,rgba(246,242,232,.18) 40%,transparent 72%)}
+.home .art-window {max-height:100%}

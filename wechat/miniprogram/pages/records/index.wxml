@@ -1,0 +1,96 @@
+<view class="records">
+  <view class="gallery-heading">
+    <view class="gallery-copy">
+      <view wx:if="{{detail}}" class="kicker">{{detail.status}}</view>
+      <view class="headline">{{detail ? detail.bean : '冲煮记录'}}</view>
+      <view wx:if="{{detail}}" class="cup-meta">{{detail.when}} · {{detail.mode}}</view>
+    </view>
+    <view class="gallery-art art-window art-records" aria-hidden="true">
+      <image class="art-image" src="/art/records.jpg" mode="widthFix"/>
+    </view>
+  </view>
+  <view wx:if="{{error}}" class="message error">{{error}}</view>
+  <view wx:if="{{notice}}" class="message">{{notice}}</view>
+  <view wx:if="{{loading}}">正在读取记录…</view>
+  <block wx:elif="{{!detail}}">
+    <view wx:if="{{busy}}" class="message">{{busy}}…</view>
+    <button wx:for="{{rows}}" wx:key="id" class="row" data-id="{{item.id}}" bindtap="openRow" disabled="{{!!busy}}">
+      <text>{{item.name}}</text><text class="sub">{{item.when}} · {{item.statusLabel}}</text>
+    </button>
+    <view wx:if="{{!rows.length && !error}}" class="message">还没有冲煮记录。</view>
+    <button wx:if="{{error}}" bindtap="reload">重新读取</button>
+  </block>
+  <block wx:else>
+    <button wx:if="{{isOperator && detail.canReconcile}}" class="main" bindtap="reconcileCup" disabled="{{!!busy}}">核对本杯结果</button>
+    <view wx:if="{{canTaste}}" class="panel">
+      <view class="record-head">
+        <view class="heading">品饮记录</view>
+        <button wx:if="{{!tasteOpen && !archived}}" class="taste-action" bindtap="openTaste">{{revision ? '编辑' : '写品饮'}}</button>
+      </view>
+      <picker wx:if="{{isOperator}}" range="{{people}}" value="{{personIndex}}" range-key="name" bindchange="choosePerson" disabled="{{!!busy}}"><view class="taste-person">{{people[personIndex].name}} 的记录 ›</view></picker>
+      <view wx:else class="taste-person">{{people[personIndex].name}} 的记录</view>
+      <block wx:if="{{tasteOpen}}">
+        <view class="sub">{{archived ? '该用户已删除 · ' : ''}}{{revision ? (archived ? '已留反馈' : '已留反馈，可修改') : '尚无反馈'}}</view>
+        <input class="field" type="digit" value="{{score}}" bindinput="editScore" placeholder="评分 / 10（选填）" disabled="{{!!busy || archived}}"/>
+        <textarea class="field" value="{{words}}" bindinput="editWords" placeholder="喝到什么？保留原话" disabled="{{!!busy || archived}}"/>
+        <input class="field" value="{{nextIdea}}" bindinput="editNext" placeholder="下次想怎么调？（选填）" disabled="{{!!busy || archived}}"/>
+        <button class="main" disabled="{{!!busy || archived}}" loading="{{busy === '保存反馈'}}" bindtap="saveFeedback">保存反馈</button>
+      </block>
+      <block wx:else>
+        <view wx:if="{{revision && score}}" class="taste-score">{{score}} / 10</view>
+        <view wx:if="{{revision && words}}" class="taste-quote">{{words}}</view>
+        <view wx:if="{{revision && nextIdea}}" class="sub">下次 · {{nextIdea}}</view>
+        <view wx:if="{{archived}}" class="sub">该用户已删除</view>
+        <view wx:elif="{{!revision}}" class="sub">还没有品饮记录</view>
+      </block>
+    </view>
+    <view wx:if="{{recipe}}" class="panel">
+      <view class="heading">本杯配方</view>
+      <view wx:if="{{recipe.title}}" class="recipe-name">{{recipe.title}}</view>
+      <view class="recipe-summary">粉量 {{recipe.payload.doseGrams}} g · 过粉水 {{recipe.payload.recipe.grandWater}} ml</view>
+      <view wx:if="{{recipe.mode === 'xbloom'}}" class="sub">研磨 {{recipe.payload.recipe.grinderSize}} 档 · {{recipe.payload.recipe.rpm}} RPM</view>
+      <view wx:if="{{detail.dripper}}" class="sub">{{detail.dripper}}</view>
+      <view wx:if="{{recipe.payload}}" class="pour-list">
+        <view wx:if="{{recipe.payload.recipe.pours.length}}" class="pour-row pour-labels"><text>段</text><text>水量</text><text>水温</text><text>流速</text><text>驻留</text></view>
+        <view class="pour-row" wx:for="{{recipe.payload.recipe.pours}}" wx:key="index"><text>{{index+1}}</text><text>{{item.volume}} ml</text><text>{{item.temperature}} ℃</text><text>{{item.flowRate}} ml/s</text><text>{{item.pausing}} s</text></view>
+        <view class="bypass-row"><text>旁通</text><text>{{recipe.payload.bypassMl > 0 ? recipe.payload.bypassMl + ' ml · ' + (recipe.payload.bypassTempC != null ? recipe.payload.bypassTempC + ' ℃' : '水温未记录') : '关闭'}}</text></view>
+      </view>
+    </view>
+    <view wx:if="{{isOperator}}" class="panel">
+      <view class="heading">冲煮曲线</view>
+      <brew-chart wx:if="{{samples.length}}" samples="{{samples}}" show-summary="{{true}}"/>
+      <view wx:else class="sub">本杯没有曲线采样。</view>
+    </view>
+    <view wx:if="{{recipe || isOperator}}" class="panel folds">
+      <block wx:if="{{recipe}}">
+        <button class="fold" data-section="recipe" bindtap="toggleSection" aria-expanded="{{section === 'recipe'}}"><text>配方依据与细节</text><text class="fold-mark">{{section === 'recipe' ? '−' : '＋'}}</text></button>
+        <view wx:if="{{section === 'recipe'}}" class="fold-body">
+          <view wx:if="{{recipe.source || recipe.provenance}}" class="sub">{{recipe.provenance || recipe.source}}</view>
+          <view wx:for="{{recipe.payload.recipe.pours}}" wx:key="index" class="line">第 {{index+1}} 段 · {{item.pattern === 2 ? '螺旋' : item.pattern === 1 ? '环绕' : '中心'}} · 段前振动{{item.vibBefore ? '开' : '关'}}／段后{{item.vibAfter ? '开' : '关'}}</view>
+          <view wx:if="{{reasons.length}}" class="label">配方思路</view>
+          <view class="line" wx:for="{{reasons}}" wx:key="index">{{item}}</view>
+          <view wx:if="{{evidence.length}}" class="label">配方来源</view>
+          <view class="line sub" wx:for="{{evidence}}" wx:key="index">{{item}}</view>
+        </view>
+      </block>
+      <block wx:if="{{isOperator}}">
+        <button class="fold" data-section="process" bindtap="toggleSection" aria-expanded="{{section === 'process'}}"><text>设备记录</text><text class="fold-mark">{{section === 'process' ? '−' : '＋'}}</text></button>
+        <view wx:if="{{section === 'process'}}" class="fold-body">
+          <view wx:if="{{detail.completion}}">{{detail.completion}}</view>
+          <view wx:if="{{detail.note}}" class="sub">{{detail.note}}</view><view>登记耗豆 · {{detail.consumption}}</view>
+          <button wx:if="{{events.length}}" class="quiet" bindtap="toggleEvents">{{showEvents ? '收起' : '查看'}}设备事件</button>
+          <block wx:if="{{showEvents}}"><view class="line sub" wx:for="{{events}}" wx:key="index">{{item.message || item.status || item.type}}{{item.code != null ? ' · ' + item.code : ''}}{{item.reason ? ' · ' + item.reason : ''}}</view></block>
+        </view>
+      </block>
+      <block wx:if="{{isOperator}}">
+        <button class="fold" data-section="experience" bindtap="toggleSection" aria-expanded="{{section === 'experience'}}"><text>本杯经验</text><text class="fold-mark">{{section === 'experience' ? '−' : '＋'}}</text></button>
+        <view wx:if="{{section === 'experience'}}" class="fold-body">
+          <view wx:for="{{experiences}}" wx:key="id" class="line">{{item.text}}</view>
+          <textarea class="field" value="{{experience}}" bindinput="editExperience" placeholder="什么条件下，调整了什么？下杯如何核对？" disabled="{{!!busy}}"/>
+          <button bindtap="saveExperience" disabled="{{!!busy || !experience}}">保存这条经验</button>
+        </view>
+      </block>
+    </view>
+    <button class="quiet" bindtap="back" disabled="{{!!busy}}">查看其他杯次</button>
+  </block>
+</view>

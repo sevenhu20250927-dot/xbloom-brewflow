@@ -1,0 +1,25 @@
+.kicker {font-weight:500;margin-bottom:8rpx}
+.field {margin:14rpx 0}
+.switch {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12rpx;margin:22rpx 0}
+button {margin:16rpx 0 0}
+.metric {font-size:37rpx;font-weight:550;line-height:1.4;margin:20rpx 0}
+.line {margin:12rpx 0}
+.pour {background:var(--paper);border-radius:20rpx;padding:14rpx 18rpx;margin:8rpx 0;font-size:27rpx}
+.pour text {display:block}
+.pour text + text {color:var(--muted);font-size:25rpx}
+
+.tune-row,.pour-head {display:flex;align-items:center;gap:16rpx}
+.tune-row > picker {flex:1}
+.tune-field,.tune-stage {border:1rpx solid var(--rule);border-radius:22rpx;padding:12rpx 16rpx}
+.tune-field text {display:block}
+.tune-field text:first-child {font-size:23rpx;color:var(--muted)}
+.pour-head {justify-content:space-between}
+
+.order-actions {display:flex;flex-wrap:wrap;gap:12rpx;margin-top:20rpx}
+.order-actions button {width:auto;margin:0;padding:12rpx 22rpx;font-size:26rpx}
+.order-actions .make-order {font-weight:700;margin-right:auto}
+.cup-finish {background:var(--surface);border-radius:var(--radius);padding:32rpx}
+.cup-finish .gallery-heading {padding:0;margin:0 0 32rpx}
+.finish-dose {margin-top:12rpx;color:var(--muted);font-size:25rpx}
+.finish-links {display:flex;gap:12rpx}
+.finish-links button {flex:1;min-width:0}

@@ -1,0 +1,10 @@
+<view class="work">
+  <view class="panel">
+    <view class="heading">蓝牙诊断</view>
+    <view class="line">检查当前微信的蓝牙授权并尝试打开适配器，结果仅显示在本页。</view>
+    <button class="main" loading="{{busy}}" disabled="{{busy}}" bindtap="diagnose">运行诊断</button>
+  </view>
+  <view wx:if="{{details}}" class="panel">
+    <text selectable="true" user-select="true">{{details}}</text>
+  </view>
+</view>

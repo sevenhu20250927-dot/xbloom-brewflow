@@ -1,0 +1,202 @@
+const domain = require('./local-store')
+const {localIdentity,reconcile,beanChange,syncLedger} = require('./private-inventory')
+
+let localQueue = Promise.resolve()
+
+function emptyState() {
+  const result = {}
+  domain.tables.forEach(key => { result[key] = [] })
+  return result
+}
+function requestId() {
+  return Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,12)
+}
+function localCall(identity, action, data) {
+  const {account,legacyApproved} = identity
+  const fs = wx.getFileSystemManager()
+  const localViewer = {scope:'local',role:'operator',person_id:1,account}
+  const prefix = 'coffee-private-v3-'+account
+  const pointerKey = prefix+'-bank'
+  const path = bank => wx.env.USER_DATA_PATH+'/'+prefix+'-'+bank+'.json'
+  const active = wx.getStorageSync(pointerKey)
+  if (active && active !== 'a' && active !== 'b') throw new Error('本机数据索引损坏')
+  let records
+  if (active) {
+    records = JSON.parse(fs.readFileSync(path(active),'utf8'))
+  } else {
+    const legacyBank = legacyApproved && wx.getStorageSync('coffee-workbench-local-bank-v1')
+    if (legacyBank === 'a' || legacyBank === 'b') {
+      const legacy = JSON.parse(fs.readFileSync(wx.env.USER_DATA_PATH+'/coffee-workbench-'+legacyBank+'.json','utf8'))
+      if (legacy.inventorySync?.account === account) records = legacy
+    }
+    if (!records) {
+      records = emptyState()
+      records.inventorySync = {account,versions:{},conflicts:[]}
+    }
+  }
+  if (records.inventorySync?.account !== account) throw Error('本机账本归属与当前微信不一致，已暂停读取。')
+  if (action === 'cloudLedgerSync') {
+    return syncLedger(records,account,data).then(result=>{persist();return result})
+  }
+  const inventoryEdit = ['saveBean','importBean','finishBrew'].includes(action)
+  if (identity.cloudLedger && inventoryEdit && !records.inventorySync.cloudReady) {
+    throw Error('首次使用云端豆库需要联网，请打开豆库完成同步。')
+  }
+  const db = {
+    newId:requestId,
+    all: key => records[key] || [],
+    get: (key,id) => (records[key] || []).find(record => record.id === id),
+    put: (key,record) => {
+      if (!records[key]) records[key] = []
+      const index = records[key].findIndex(item => item.id === record.id)
+      if (identity.cloudLedger && key==='beans' && inventoryEdit) {
+        const meta=records.inventorySync
+        if (meta.conflicts?.some(row=>row.id===record.id)) throw Error('请先在豆库核对这袋豆的待同步记录')
+        const op=action==='finishBrew' ? 'wx-brew-'+data.id : 'wx-'+requestId()
+        if (!meta.pending) meta.pending=[]
+        meta.pending.push(beanChange(records[key][index],record,action,op))
+      }
+      if (index < 0) records[key].push(record)
+      else records[key][index] = record
+      return record
+    }
+  }
+  function persist() {
+    const next = active === 'a' ? 'b' : 'a'
+    fs.writeFileSync(path(next),JSON.stringify(records),'utf8')
+    wx.setStorageSync(pointerKey,next)
+  }
+  if (action === 'inventorySnapshot') return {beans:records.beans,inventorySync:records.inventorySync}
+  if (action === 'mergeInventory') {
+    const before = new Map(data.original.map(b=>[b.id,JSON.stringify(b)]))
+    const current = new Map(records.beans.map(b=>[b.id,b]))
+    for (const bean of data.snapshot.beans) {
+      if (JSON.stringify(current.get(bean.id)) === before.get(bean.id)) current.set(bean.id,bean)
+    }
+    records.beans=Array.from(current.values())
+    records.inventorySync=data.snapshot.inventorySync
+    persist()
+    return
+  }
+  if (action === 'state') return domain.state(db,localViewer)
+  if (action === 'brewDetail') {
+    const b = db.get('brews', data.id)
+    if (!b) throw new Error('本杯记录不存在')
+    // Existing trace pointers live in account-isolated WeChat Storage.
+    for (const stream of ['samples','events']) {
+      const key = 'coffee-trace-'+b.id+'-'+stream
+      const bank = wx.getStorageSync(key)
+      if (bank === 'a' || bank === 'b') {
+        b.observations[stream] = JSON.parse(fs.readFileSync(wx.env.USER_DATA_PATH+'/'+key+'-'+bank+'.json','utf8'))
+      }
+    }
+    return b
+  }
+  const streams = {}
+  if (action === 'finishBrew' && data.observations) {
+    const {samples,events,...summary} = data.observations
+    Object.assign(streams,{samples,events})
+    data = Object.assign({},data,{observations:summary})
+  }
+  return domain.apply(db,action,data,localViewer).then(result => {
+    // Switch banks only after every related change (cup, bean, order) is durable.
+    persist()
+    try {
+      for (const [stream,points] of Object.entries(streams)) {
+        if (!points || !points.length) continue
+        const key = 'coffee-trace-'+result.id+'-'+stream
+        const bank = wx.getStorageSync(key) === 'a' ? 'b' : 'a'
+        fs.writeFileSync(wx.env.USER_DATA_PATH+'/'+key+'-'+bank+'.json',JSON.stringify(points),'utf8')
+        wx.setStorageSync(key,bank)
+      }
+    } catch (error) {
+      throw new Error('杯次结果已保存，过程曲线未存全，可重试保存。' + error.message)
+    }
+    return result
+  })
+}
+
+function call(action, data = {}) {
+  const app = getApp()
+  const env = app.globalData && app.globalData.cloudEnv
+  if (env) {
+    if (!wx.cloud) return Promise.reject(new Error('当前微信版本不支持云开发'))
+    return cloudCall(env,action,data)
+  }
+  return localIdentity().then(identity => queuedLocal(identity,action,data))
+}
+function queuedLocal(identity,action,data) {
+  const work = localQueue.then(() => localCall(identity,action,data))
+  localQueue = work.catch(() => {})
+  return work
+}
+async function cloudCall(env, action, data) {
+  async function send(name, params) {
+    const response = await wx.cloud.callFunction({name:'coffee',config:{env},data:{action:name,data:params}})
+    if (!response.result || !response.result.ok) throw new Error(response.result && response.result.message || '云端未返回有效结果')
+    return response.result.data
+  }
+  if (action === 'finishBrew' && data.observations) {
+    const {samples,events,...summary} = data.observations
+    // Settle the ledger before uploading telemetry; retrying only reuses the settled cup.
+    const result = await send(action,Object.assign({},data,{observations:summary}))
+    try {
+      for (const [stream, points] of [['samples',samples],['events',events]]) {
+        if (!points || !points.length) continue
+        const refs = []
+        for (let i=0; i<points.length; i+=100) {
+          refs.push(await send('saveTracePart',{id:data.id,points:points.slice(i,i+100)}))
+        }
+        await send('setTraceRefs',{id:data.id,stream,refs})
+      }
+    } catch (error) {
+      throw new Error('杯次结果已保存，过程曲线未传全，可重试保存。' + error.message)
+    }
+    return result
+  }
+  if (action === 'brewDetail') {
+    const result = await send(action,data)
+    const obs = result.observations || {}
+    for (const [stream, parts] of Object.entries(obs.trace_refs || {})) {
+      const points = []
+      for (const hash of parts) points.push(...await send('tracePart',{id:data.id,hash}))
+      obs[stream] = points
+    }
+    delete obs.trace_refs
+    return result
+  }
+  return send(action,data)
+}
+const syncing = new Map()
+let syncTimer
+async function syncInventory(resolve) {
+  const identity = await localIdentity()
+  const {account} = identity
+  if (syncing.has(account)) return syncing.get(account)
+  clearTimeout(syncTimer)
+  const work = (async () => {
+    if (identity.cloudLedger) return queuedLocal(identity,'cloudLedgerSync',resolve)
+    const snapshot = await queuedLocal(identity,'inventorySnapshot')
+    const original = snapshot.beans.slice()
+    const result = await reconcile(snapshot,resolve,account)
+    await queuedLocal(identity,'mergeInventory',{snapshot,original})
+    return result
+  })().finally(()=>{syncing.delete(account)})
+  syncing.set(account,work)
+  return work
+}
+function scheduleSync() {
+  if (!wx.cloud || getApp().globalData.cloudEnv) return
+  clearTimeout(syncTimer)
+  syncTimer = setTimeout(async () => {
+    try { await syncing.get((await localIdentity()).account); await syncInventory() } catch (_) { /* Local changes are retried on the next sync. */ }
+  },500)
+}
+module.exports = {requestId,syncInventory,scheduleSync}
+for (const action of ['state','brewDetail','saveBean','importBean','createOrder','updateOrder','cancelOrder','saveRecipe','beginBrew','finishBrew','saveFeedback','savePreference','createProfile','removeProfile','saveExperience']) {
+  module.exports[action] = async data => {
+    const result = await call(action,data)
+    if (['saveBean','importBean','finishBrew'].includes(action)) scheduleSync()
+    return result
+  }
+}

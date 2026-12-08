@@ -1,0 +1,499 @@
+const store = require('../../lib/store')
+const { plan } = require('../../lib/planning')
+const ble = require('../../lib/ble')
+const protocol = require('../../lib/protocol')
+const tuning = require('../../lib/recipe-tuning')
+const { cupRate } = require('../../lib/flow-series')
+
+const modes = [
+  { id: 'xbloom', text: 'xBloom 研磨＋冲煮' },
+  { id: 'grind_own', text: '自行研磨＋xBloom 冲煮' },
+  { id: 'manual', text: '全手冲' },
+]
+const drippers = ['默认平底滤杯', 'V60', 'Origami']
+const doses = Array.from({ length: 11 }, (_, i) => i + 8)
+const same = (a, b) => a != null && b != null && String(a) === String(b)
+const get = (items, id) => items.find(item => same(item.id, id))
+const key = () => 'studio-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2)
+const errorText = err => err && (err.message || err.errMsg) || String(err)
+const lines = items => (items || []).map(item => typeof item === 'string' ? item : [item.title, item.excerpt].filter(Boolean).join(' · '))
+const clock = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0')
+const emptyReadings = { elapsed: '0:00', cupG: '—', waterMl: '—', flow: '—', pourStage: '—' }
+function tuneView(payload) {
+  const temps = payload.recipe.pours.map(p => p.temperature)
+  const uniform = temps.every(t => t === temps[0])
+  return {stageIndexes:temps.map(t => tuning.temperatures.indexOf(t)),
+    bulkIndex:tuning.temperatures.indexOf(temps[0]), bulkLabel:uniform ? temps[0]+' ℃' : '各段分别设定',
+    ratio:Number((payload.recipe.grandWater / payload.doseGrams).toFixed(2))}
+}
+function confirm(title, content, confirmText) {
+  return new Promise((resolve, reject) => wx.showModal({confirmColor:'#49666b',
+    title, content, confirmText, success: result => resolve(result.confirm), fail: reject,
+  }))
+}
+
+Page({
+  data: {
+    temperatures:tuning.temperatures, grindSettings:tuning.grindSettings,
+    phase: 'pick', loading: true, busy: '', error: '', beans: [], people: [], orders: [], editing: null,
+    beanId: null, beanTitle: '', orderId: null, modes, modeIndex: 0, doses, doseIndex: doses.indexOf(15),
+    goal: '', note: '', useAI: false, draft: null, reasons: [], risks: [], evidence: [], savedRecipes: [], savedId: null,
+    drippers, dripperIndex: 0, rinse: false, rinseMl: 50, devices: [], connected: false,
+    deviceName: '', status: '', machineBlocked: false, rinseDone: false, brewId: null, readings: emptyReadings, chartSamples: [],
+    result: '', consumed: '', isOperator: false,
+  },
+  onLoad(query) {
+    this.query = query || {}
+    this.samples = []
+    this.events = []
+    const rinseMl = Number(getApp().globalData.rinseMl) || 50
+    this.setData({ rinseMl, rinseEdit: String(rinseMl), useAI:require('../../lib/personal-deepseek').configured() || !!getApp().globalData.cloudEnv })
+    this.reload()
+  },
+  onShow() {
+    this.hidden = false
+    if (this.snapshot && this.data.phase === 'pick' && !this.data.busy) this.reload()
+    if (this.data.phase === 'prepare' && !this.data.connected && !this.data.busy) this.autoConnect()
+  },
+  onHide() { this.hidden = true },
+  onUnload() {
+    this.closed = true
+    if (this.active && !this.finishing && this.data.phase === 'running') {
+      this.finish('needs_review', '页面关闭，制作结果待人工核对').catch(() => {})
+    }
+    if (this.attached || this.connecting) ble.disconnect().catch(() => {})
+  },
+  async reload() {
+    const serial = this.reloadSerial = (this.reloadSerial || 0) + 1
+    this.setData({ loading: true, error: '' })
+    try {
+      const state = await store.state()
+      if (this.closed || serial !== this.reloadSerial) return
+      this.snapshot = state
+      const isOperator = state.viewer && state.viewer.role === 'operator'
+      const beans = state.beans.filter(bean => Number(bean.remaining_grams) >= 8)
+        .map(bean => ({ id: bean.id, name: [bean.roaster, bean.name].filter(Boolean).join(' · ') }))
+      const orders = state.orders.filter(order => order.status === 'ordered')
+        .sort((a,b) => String(a.created_at || '').localeCompare(String(b.created_at || '')))
+        .map(order => ({
+          id:order.id, beanName:get(state.beans,order.bean_id)?.name || '咖啡豆',
+          personName:get(state.people,order.person_id)?.name || '点单人',
+          modeLabel:get(modes,order.mode)?.text || '制作方式待确认', note:order.note || '',
+        }))
+      const people = state.people.filter(p => !p.archived)
+      this.setData({ beans, people, orders, isOperator, editing:null, loading: false })
+      const {order_id, brew_id} = this.query
+      this.query = {}
+      if (!isOperator) return
+      if (brew_id) await this.recoverBrew(brew_id)
+      else if (order_id || this.data.orderId) this.selectOrderId(order_id || this.data.orderId)
+    } catch (err) {
+      if (!this.closed) this.setData({ loading: false, error: errorText(err) })
+    }
+  },
+  async task(label, action) {
+    if (this.data.busy || this.closed) return
+    this.setData({ busy: label, error: '' })
+    try { await action() }
+    catch (err) { if (!this.closed) this.setData({ error: errorText(err) }) }
+    finally { if (!this.closed) this.setData({ busy: '' }) }
+  },
+  leaveOrder() {
+    this.setData({phase:'pick', orderId:null, beanId:null, beanTitle:'', savedRecipes:[], goal:'', error:''})
+  },
+  selectOrderId(id) {
+    const order = get(this.snapshot.orders, id)
+    if (!order || order.status !== 'ordered') {
+      this.leaveOrder()
+      this.setData({error:'这份订单已移出待制作队列。'})
+      return
+    }
+    const changed = !same(id,this.data.orderId) || this.orderRevision !== (order.revision || 0)
+    this.orderRevision = order.revision || 0
+    const bean = get(this.snapshot.beans,order.bean_id)
+    const available = doses.filter(g => g <= Number(bean?.remaining_grams))
+    if (!available.length) {
+      this.leaveOrder()
+      this.setData({ error: '这份订单的余量不足 8 g，请重新核对订单。' })
+      return
+    }
+    const preferred = changed ? 15 : this.data.doses[this.data.doseIndex]
+    const dose = Math.min(preferred,available[available.length-1])
+    this.setData({orderId:order.id, beanId:bean.id, beanTitle:bean.name, error:'',
+      doses:available, doseIndex:available.indexOf(dose), goal:changed ? order.note || '' : this.data.goal,
+      modeIndex:Math.max(0,modes.findIndex(m => m.id === order.mode))})
+    this.listRecipes()
+  },
+  selectOrder(e) { this.selectOrderId(e.currentTarget.dataset.id) },
+  editOrder(e) {
+    const order = get(this.snapshot.orders,e.currentTarget.dataset.id)
+    if (this.data.busy || order?.status !== 'ordered') return
+    this.setData({editing:{id:order.id, revision:order.revision || 0,
+      beanIndex:this.data.beans.findIndex(b => same(b.id,order.bean_id)),
+      personIndex:this.data.people.findIndex(p => same(p.id,order.person_id)),
+      modeIndex:modes.findIndex(m => m.id === order.mode), note:order.note || ''}})
+  },
+  changeOrderField(e) {
+    const field = e.currentTarget.dataset.field
+    this.setData({['editing.'+field]:field === 'note' ? e.detail.value : Number(e.detail.value)})
+  },
+  closeOrderEditor() { this.setData({editing:null}) },
+  saveOrder() {
+    return this.task('保存订单',async () => {
+      const edit = this.data.editing
+      const bean = this.data.beans[edit.beanIndex], person = this.data.people[edit.personIndex]
+      if (!bean || !person || !modes[edit.modeIndex]) throw Error('请选择豆子、点单人和制作方式')
+      try {
+        await store.updateOrder({id:edit.id,expected_revision:edit.revision,bean_id:bean.id,
+          person_id:person.id,mode:modes[edit.modeIndex].id,note:edit.note})
+      } catch (err) {
+        await this.reload()
+        throw err
+      }
+      await this.reload()
+    })
+  },
+  cancelOrder(e) {
+    return this.task('取消订单',async () => {
+      const id = e.currentTarget.dataset.id
+      const order = get(this.snapshot.orders,id)
+      const card = get(this.data.orders,id)
+      if (!card || !order || !await confirm('取消这份订单？',card.personName+' · '+card.beanName,'确认取消')) return
+      try {
+        await store.cancelOrder({id,expected_revision:order.revision || 0})
+      } finally {
+        await this.reload()
+      }
+    })
+  },
+  recoverBrew(id) {
+    return this.task('读取当杯记录', async () => {
+      const brew = await store.brewDetail({id})
+      if (this.closed) return
+      if (!['brewing', 'needs_review'].includes(brew.status)) {
+        await this.reload()
+        throw Error('这杯的状态已更新。')
+      }
+      const obs = brew.observations || {}
+      this.active = brew
+      this.recipe = get(this.snapshot.recipes, brew.recipe_id)
+      this.samples = obs.samples || []
+      this.events = obs.events || []
+      this.previousObs = obs
+      this.setData({ phase: 'result', result: 'needs_review', brewId: brew.id, consumed: '',
+        beanTitle: get(this.snapshot.beans, brew.bean_id)?.name || '本杯记录',
+        dripperIndex: Math.max(0, drippers.indexOf(obs.dripper)),
+        status: obs.note || '请现场确认机器已停止，并核对本杯结果和实际用豆量。' })
+    })
+  },
+  chooseDose(e) { this.setData({ doseIndex: Number(e.detail.value) }); this.listRecipes() },
+  listRecipes() {
+    const matches = this.snapshot.recipes.filter(r => same(r.bean_id,this.data.beanId) &&
+      r.mode === modes[this.data.modeIndex].id && r.payload?.doseGrams === this.data.doses[this.data.doseIndex])
+    this.setData({ savedRecipes: matches.map(r => ({id:r.id,title:r.title, date:(r.created_at || '').slice(0,10)})) })
+  },
+  showSaved(e) {
+    return this.task('读取已存配方', async () => {
+      const chosen = get(this.snapshot.recipes,e.currentTarget.dataset.id)
+      if (!chosen || !get(this.data.savedRecipes,chosen.id)) throw Error('该版本与当前豆子、模式或粉量不符。')
+      protocol.frames(chosen.payload,chosen.mode === 'manual' ? 'xbloom' : chosen.mode)
+      this.baseRecipe = chosen
+      this.originalDraft = chosen
+      this.saveKey = null
+      this.setData({ phase:'review',draft:chosen,savedId:chosen.id,tune:tuneView(chosen.payload), goal:chosen.goal || '',
+        reasons:lines(chosen.rationale),risks:lines(chosen.risks),evidence:lines(chosen.evidence),note:'' })
+    })
+  },
+  setGoal(e) { this.setData({ goal: e.detail.value }) },
+  setNote(e) { this.setData({ note: e.detail.value }) },
+  toggleAI(e) { this.setData({ useAI: e.detail.value === 'ai' }) },
+  chooseDripper(e) { this.setData({ dripperIndex: Number(e.detail.value) }) },
+  toggleRinse(e) { this.setData({ rinse: e.detail.value }) },
+  editRinse(e) { this.setData({ rinseEdit: e.detail.value, error: '' }) },
+  saveRinse() {
+    return this.task('保存润纸水量', async () => {
+      const ml = Number(this.data.rinseEdit)
+      protocol.frames(protocol.rinsePayload(ml),'grind_own')
+      wx.setStorageSync('coffee-rinse-ml',ml)
+      getApp().globalData.rinseMl = ml
+      this.setData({rinseMl:ml,rinseEdit:String(ml),status:'润纸默认量已保存为 '+ml+' ml。'})
+    })
+  },
+  setConsumption(e) { this.setData({ consumed: e.detail.value }) },
+  generate() {
+    return this.task('正在拟方', async () => {
+      const state = await store.state()
+      const bean = get(state.beans, this.data.beanId)
+      const dose = this.data.doses[this.data.doseIndex]
+      if (!bean || Number(bean.remaining_grams) < dose) throw Error('库存不足所选粉量，请换豆或调整粉量。')
+      const order = get(state.orders, this.data.orderId)
+      if (!order || order.status !== 'ordered' || (order.revision || 0) !== this.orderRevision) {
+        this.leaveOrder()
+        await this.reload()
+        throw Error('订单状态已变化，请从队列重新选择。')
+      }
+      const currentDraft = this.data.phase === 'review' ? this.data.draft : null
+      const note = this.data.note.trim()
+      if (currentDraft && !note) throw Error('请写下希望调整的参数或口味。')
+      const draft = await plan({ bean, dose, mode: modes[this.data.modeIndex].id, goal: this.data.goal.trim(),
+        state, person_id:order.person_id,
+        currentDraft, note, useAI: this.data.useAI })
+      if (this.closed) return
+      this.snapshot = state
+      this.saveKey = null
+      if (!currentDraft) this.baseRecipe = null
+      this.originalDraft = draft
+      this.setData({ draft, savedId:null, tune:tuneView(draft.payload), reasons: lines(draft.rationale), risks: lines(draft.risks), evidence: lines(draft.evidence),
+        note: '', phase: 'review' })
+    })
+  },
+  tuneRecipe(e) {
+    if (this.data.busy || this.data.phase !== 'review') return
+    const {field,stage} = e.currentTarget.dataset
+    const options = field === 'grind' ? tuning.grindSettings : tuning.temperatures
+    try {
+      const old = this.data.draft
+      const payload = tuning.adjust(old.payload, field, options[Number(e.detail.value)], stage == null ? undefined : Number(stage))
+      const original = this.originalDraft
+      const change = tuning.changes(original.payload, payload)
+      const rationale = [...(original.rationale || []), ...(change ? [change] : [])]
+      this.saveKey = null
+      this.setData({draft:{...old,payload,rationale}, reasons:lines(rationale), tune:tuneView(payload),
+        savedId:change ? null : original.id || null, error:''})
+    } catch (err) { this.setData({error:errorText(err)}) }
+  },
+  backToPick() {
+    if (!this.data.busy) this.setData({ phase: 'pick', error: '' })
+  },
+  async accept() {
+    if (this.data.busy || this.data.phase !== 'review') return
+    await this.task('保存审核配方', async () => {
+      const draft = this.data.draft
+      this.recipe = this.data.savedId && this.baseRecipe ? this.baseRecipe :
+        await store.saveRecipe({ ...draft, request_id: this.saveKey || (this.saveKey = key()),
+          bean_id: this.data.beanId, mode: modes[this.data.modeIndex].id,
+          goal: this.data.goal, parent_id:this.baseRecipe?.id || null })
+      this.saveKey = null
+      if (!this.closed) this.setData({ phase: 'prepare', status: '', error: '' })
+    })
+    if (this.data.phase === 'prepare') await this.autoConnect()
+  },
+  scan() {
+    return this.task('扫描附近的 xBloom', async () => {
+      const devices = await ble.scan()
+      if (!this.closed) this.setData({ devices, status: devices.length ? '请选择旁边的机器' : '未找到机器，请确认蓝牙权限及机器状态后重新扫描。' })
+    })
+  },
+  connect(e) {
+    return this.task('连接机器', async () => {
+      const device = this.data.devices.find(d => d.deviceId === e.currentTarget.dataset.id)
+      if (device) await this.attachDevice(device,true)
+    })
+  },
+  async attachDevice(device,remember) {
+    this.connecting = true
+    this.deviceError = ''
+    try {
+      const info = await ble.connect(device.deviceId,event => this.onBle(event))
+      if (this.closed || this.hidden) { await ble.disconnect(); return }
+      this.attached = true
+      this.setData({connected:true,machineBlocked:!!this.deviceError || info.waterOk === false,deviceName:device.name,devices:[],
+        status:this.deviceError || (info.waterOk === false ? '机器报告缺水，请先补水。' : '已连接 '+device.name)})
+      if (remember) {
+        try { ble.rememberDevice(device) }
+        catch (_) { this.setData({error:'本次已连接，但手机未能保存机器，下次需重新选择。'}) }
+      }
+    } finally { this.connecting = false }
+  },
+  autoConnect() {
+    if (this.closed || this.hidden || this.data.connected || this.data.modeIndex === 2) return
+    return this.task('自动连接',async () => {
+      const device = ble.rememberedDevice()
+      if (!device) return
+      this.setData({status:'正在自动连接 '+device.name+'…'})
+      try {
+        try { await this.attachDevice(device,false) }
+        catch (err) {
+          // Some phones require rediscovery before they accept the previously saved ID.
+          if (this.closed || this.hidden || !errorText(err).includes('createBLEConnection')) throw err
+          const devices = await ble.scan()
+          if (this.closed || this.hidden) return
+          this.setData({devices})
+          const match = devices.find(item => item.deviceId === device.deviceId)
+          if (!match || ble.rememberedDevice()?.deviceId !== device.deviceId) throw err
+          await this.attachDevice(match,false)
+        }
+      } catch (err) {
+        if (!this.closed) this.setData({status:'自动连接未成功，可扫描并手动选择机器。'})
+        throw err
+      }
+    })
+  },
+  async reconnect() {
+    if (this.data.busy) return
+    await this.task('断开旧连接', async () => {
+      await ble.disconnect()
+      this.attached = false
+      this.setData({ connected: false, machineBlocked: false, status: '请重新扫描，读取当前水箱和机器状态。' })
+    })
+    if (!this.data.connected) await this.autoConnect()
+  },
+  runRinse() {
+    return this.task('正在润纸', async () => {
+      if (!this.data.connected || this.data.machineBlocked || this.closed || this.rinsing || this.data.rinseDone) return
+      if (this.data.rinseEdit !== String(this.data.rinseMl)) throw Error('请先保存更改的润纸水量。')
+      if (!await confirm('开始润纸？', '请放好空滤杯、滤纸和接水杯，滤纸内先不要放粉。机器将放出 92℃ 热水。', '开始放水') || this.closed) return
+      this.rinsing = true
+      try {
+        await ble.rinse(this.data.rinseMl)
+        if (!this.closed) this.setData({ rinseDone: true, status: '已收到放水结束信号。请倒掉润纸水，放回接液杯，再开始本杯。' })
+      } catch (err) {
+        this.attached = false
+        await ble.disconnect().catch(() => {})
+        if (!this.closed) this.setData({ connected: false, status: '润纸结果待现场核对，请检查接水杯后重新连接。' })
+        throw err
+      } finally { this.rinsing = false }
+    })
+  },
+  startCup() {
+    return this.task('准备本杯', async () => {
+      const mode = modes[this.data.modeIndex].id
+      if (this.closed || this.active || !this.data.orderId) return
+      if (mode !== 'manual' && (this.data.machineBlocked || !this.data.connected || (this.data.rinse && !this.data.rinseDone))) throw Error('请先核对机器、连接状态和所选润纸步骤。')
+      const prompt = mode === 'manual' ? '确认器具、豆子和水已就位，开始本杯手冲记录？' :
+        [this.data.rinseDone ? '请确认润纸水已倒掉。' : '', mode === 'grind_own' ? '请放好已磨咖啡粉、滤杯和接液杯。' : '请放好豆子、滤杯、滤纸和接液杯。', '确认后将按审核配方启动。'].join('')
+      if (!await confirm('开始这杯咖啡？', prompt, '确认开始') || this.closed) return
+      this.active = await store.beginBrew({ request_id: this.beginKey || (this.beginKey = key()),
+        bean_id: this.data.beanId, mode, order_id: this.data.orderId, expected_revision:this.orderRevision || 0, recipe_id: this.recipe.id })
+      if (this.closed) { await this.finish('needs_review', '页面离开，启动流程中断'); return }
+      this.samples = []; this.events = []
+      this.setData({ phase: 'running', brewId: this.active.id, readings: emptyReadings, result: '',
+        status: mode === 'manual' ? '手冲进行中，完成后记录结果。' : '正在装载当杯配方' })
+      if (mode === 'manual') return
+      try {
+        await ble.load(this.recipe.payload, mode)
+        if (this.closed || this.finishing || this.data.phase !== 'running') return
+        this.setData({ status: '已装载，正在等待机器启动回执。' })
+        await ble.start()
+      } catch (err) {
+        await this.finish('needs_review', errorText(err))
+      }
+    })
+  },
+  onBle(event) {
+    if (this.closed) return
+    if (event.type === 'disconnected') {
+      this.attached = false
+      this.setData({ connected: false })
+    }
+    if (event.type === 'error') {
+      this.deviceError = event.message
+      this.setData({ machineBlocked: true })
+    }
+    if (event.type !== 'diagnostic' && event.message && this.data.phase !== 'result') this.setData({ status: event.message })
+    if (!this.active || this.finishing || this.data.phase !== 'running') return
+    if (event.type === 'sample') {
+      const t = event.elapsedS
+      if (!Number.isFinite(t)) return
+      const updates = { 'readings.elapsed': clock(t) }
+      const point = { elapsedS: t }
+      for (const field of ['cupG', 'waterMl', 'stage']) {
+        if (!Number.isFinite(event[field])) continue
+        point[field] = event[field]
+        updates['readings.' + (field === 'stage' ? 'pourStage' : field)] = event[field]
+      }
+      // Keep the last value of each signal per second for the cup report.
+      const bucket = this.samples[this.samples.length - 1]
+      if (bucket && Math.floor(bucket.elapsedS) === Math.floor(t)) Object.assign(bucket, point)
+      else this.samples.push(point)
+      const index = this.samples.length - 1
+      const current = this.samples[index], previous = this.samples[index-1]
+      const rate = previous ? cupRate(Math.floor(t), current.cupG, Math.floor(previous.elapsedS), previous.cupG) : null
+      updates['readings.flow'] = rate === null ? '—' : rate.toFixed(1)
+      Object.assign(this.livePatch || (this.livePatch = {}), updates, { ['chartSamples[' + index + ']']: { ...current } })
+      if (!this.lastPaint || Date.now() - this.lastPaint >= 500) {
+        this.setData(this.livePatch)
+        this.livePatch = {}; this.lastPaint = Date.now()
+      }
+      return
+    }
+    this.events.push({ at: event.at || Date.now(), type: event.type, status: event.status || event.state || '',
+      reason: event.reason || '', code: event.code == null ? null : event.code, message: event.message || '',
+      ...(event.rawHex ? {rawHex:event.rawHex} : {}) })
+    if (!this.cancelling && (event.status === 'ended' || event.status === 'unconfirmed' || event.type === 'disconnected')) {
+      const programEnded = event.status === 'ended' && event.reason === 'program_end'
+      const message = programEnded ? '收到机器程序结束信号。按审核配方 ' + this.recipe.payload.doseGrams + ' g 记录耗豆。' :
+        event.reason === 'machine_idle' ? '机器已回到空闲，结束原因待现场核对。' : this.deviceError || event.message || event.reason || '连接中断'
+      this.finish(programEnded ? 'completed' : 'needs_review', message, programEnded).catch(() => {})
+    }
+  },
+  async finish(status, message, machineEnded = false, consumed = null) {
+    if (this.finishing || !this.active) return
+    this.finishing = true
+    const completion = machineEnded ? 'program_ended' : this.active.mode === 'manual' ? 'manual' : 'unconfirmed'
+    const observations = { ...this.previousObs, dripper: drippers[this.data.dripperIndex],
+      consumption_source: machineEnded ? 'reviewed_recipe_dose' : consumed == null ? 'unknown' : 'operator_report',
+      machine_completion: this.previousObs?.machine_completion || completion,
+      note: message, elapsed_s: this.samples.length ? this.samples[this.samples.length - 1].elapsedS : null,
+      samples: this.samples.slice(), events: this.events.slice() }
+    const params = { id: this.active.id, status, observations,
+      consumption_g: machineEnded ? this.recipe.payload.doseGrams : consumed }
+    this.pendingFinish = params
+    if (!this.closed) this.setData({ phase: 'result', status: message, result: '', consumed: '' })
+    try { await this.saveResult(params) }
+    finally {
+      this.finishing = false
+      if (this.attached) { this.attached = false; await ble.disconnect().catch(() => {}) }
+    }
+  },
+  async saveResult(params) {
+    try {
+      await store.finishBrew(params)
+      this.pendingFinish = null
+      if (!this.closed) this.setData({ result: params.status, resultGrams:params.consumption_g,
+        fromRecipe:params.observations.consumption_source === 'reviewed_recipe_dose', error: '' })
+    } catch (err) {
+      if (!this.closed) this.setData({ error: errorText(err) })
+      throw err
+    }
+  },
+  retrySave() {
+    return this.task('保存冲煮记录', async () => { if (this.pendingFinish) await this.saveResult(this.pendingFinish) })
+  },
+  reconcile(e) {
+    const status = e.currentTarget.dataset.status
+    return this.task('保存本杯结果', async () => {
+      const value = String(this.data.consumed).trim()
+      const amount = value ? Number(value) : null
+      if (amount != null && (!Number.isFinite(amount) || amount < 0)) throw Error('请填写有效的实际耗豆克数。')
+      if (status === 'completed' && amount == null) throw Error('请填写本杯实际使用的克数后确认完成。')
+      await this.finish(status, status === 'completed' ? '制作人确认完成' : '制作人确认制作失败', false, amount)
+    })
+  },
+  endObservation() {
+    return this.task('保存现场记录', async () => {
+      if (await confirm('结束本杯观察？', '机器可能仍在运行。请现场查看面板，再核对制作结果。', '结束观察'))
+        await this.finish('needs_review', '制作人结束手机端观察，请现场核对。')
+    })
+  },
+  stopMachine() {
+    return this.task('等待停止回执', async () => {
+      if (!await confirm('停止机器？', '这会中断本杯制作。之后请按实际情况登记耗豆。', '停止机器') ||
+          this.closed || this.data.phase !== 'running') return
+      this.cancelling = true
+      let message = '已收到机器空闲回执，请核对实际耗豆。'
+      try { await ble.cancel() }
+      catch (err) { message = '停止结果未确认，请查看机器。' + errorText(err) }
+      finally { this.cancelling = false }
+      await this.finish('needs_review', message)
+    })
+  },
+  viewRecord(e) {
+    const id = e.currentTarget.dataset.id || this.data.brewId
+    if (id) wx.navigateTo({ url: '/pages/records/index?brew_id=' + encodeURIComponent(id) +
+      (e.currentTarget.dataset.action === 'taste' ? '&taste=1' : '') })
+  },
+  another() {
+    wx.redirectTo({ url: '/pages/studio/index' })
+  },
+})

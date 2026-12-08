@@ -1,0 +1,21 @@
+<view class="wrap">
+  <view class="gallery-heading">
+    <view class="gallery-copy">
+      <view class="headline">{{personName ? personName + '的点单历史' : '点单历史'}}</view>
+    </view>
+    <view class="gallery-art art-window art-menu" aria-hidden="true">
+      <image class="art-image" src="/art/menu.jpg" mode="widthFix"/>
+    </view>
+  </view>
+  <view wx:if="{{loading}}" class="muted">正在读取…</view>
+  <view wx:elif="{{error}}" class="error">{{error}}<button bindtap="reload">重新读取</button></view>
+  <view wx:elif="{{!rows.length}}" class="muted">还没有历史订单。</view>
+  <block wx:else>
+    <view wx:for="{{rows}}" wx:key="id" class="card">
+      <view class="heading">{{item.title}}</view>
+      <view wx:if="{{item.note}}" class="sub">备注 · {{item.note}}</view>
+      <view class="sub">{{item.statusLabel}} · {{item.when}}</view>
+      <button wx:if="{{item.brew_id}}" class="quiet" data-id="{{item.brew_id}}" bindtap="openBrew">查看本杯记录</button>
+    </view>
+  </block>
+</view>

@@ -1,0 +1,24 @@
+{
+  "pages": [
+    "pages/home/index",
+    "pages/menu/index",
+    "pages/order-history/index",
+    "pages/studio/index",
+    "pages/ble-diagnostics/index",
+    "pages/records/index",
+    "pages/inventory/index",
+    "pages/settings/index",
+    "pages/knowledge/index"
+  ],
+  "subPackages": [
+    { "root": "guide", "pages": ["index"] }
+  ],
+  "window": {
+    "navigationBarTitleText": "今日豆单",
+    "navigationBarBackgroundColor": "#acafb6",
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#acafb6",
+    "backgroundColorTop": "#acafb6",
+    "backgroundColorBottom": "#acafb6"
+  }
+}

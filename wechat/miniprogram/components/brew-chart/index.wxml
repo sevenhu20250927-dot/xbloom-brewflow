@@ -1,0 +1,16 @@
+<view class="panel">
+  <view wx:if="{{showSummary}}" class="summary">
+    <view><text class="stat-label">萃取时间（采样）</text><text class="stat-value">{{duration}}</text></view>
+    <view><text class="stat-label">平均出杯流速</text><text class="stat-value">{{meanRate}}<text wx:if="{{meanRate !== '—'}}" class="stat-unit"> g/s</text></text></view>
+  </view>
+  <view class="legend">
+    <view class="key"><view class="bars"><view/><view/><view/></view><text>出杯流速柱 · 右轴 g/s</text></view>
+    <view class="key"><view class="swatch cup"/><text>杯中液重 g</text></view>
+    <view class="key"><view class="swatch water"/><text>累计注水 ≈g</text></view>
+  </view>
+  <view class="plot">
+    <canvas id="chart" type="2d" class="canvas" aria-label="出杯流速柱状图，叠加杯中液重实线与累计注水虚线"></canvas>
+    <text wx:if="{{!hasData || drawError}}" class="empty">{{drawError || '暂无注水或杯秤采样'}}</text>
+  </view>
+  <text wx:if="{{hasData}}" class="note">{{showSummary ? '首个注水信号至末次采样。均速按首末杯重差与读数间隔计算。' : '从首段注水计时。'}}注水量按 1 ml ≈ 1 g 估算，浅蓝柱为每秒杯重变化，缺测留空。</text>
+</view>

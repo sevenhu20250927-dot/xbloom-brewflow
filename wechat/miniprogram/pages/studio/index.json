@@ -1,0 +1,4 @@
+{
+  "navigationBarTitleText": "制作台",
+  "usingComponents": {"brew-chart": "/components/brew-chart/index"}
+}
