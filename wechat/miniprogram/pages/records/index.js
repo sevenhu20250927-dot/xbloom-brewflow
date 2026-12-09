@@ -1,4 +1,22 @@
 const store = require('../../lib/store')
+const {choices,scenarios,validateFeedback} = require('../../lib/cup-feedback')
+const options = labels => Object.entries(labels).map(([value,label])=>({value,label}))
+const tasteOptions = Object.fromEntries(Object.entries(choices).map(([key,labels])=>[key,options(labels)]))
+function tasteForm(saved = {}) {
+  return {concentration:saved.concentration || '', verdict:saved.verdict || '', defects:saved.defects || [],
+    defect_detail:saved.defect_detail || {}, note:saved.note || '', positive:saved.positive || '',
+    direction:saved.direction || '',improvement:saved.improvement || ''}
+}
+function describeTaste(form) {
+  if (!form.verdict) return []
+  const words = [choices.concentration[form.concentration],choices.verdict[form.verdict],choices.positive[form.positive]]
+  for (const defect of form.defects) {
+    const detail = scenarios[defect]?.[form.defect_detail[defect]] || '见备注'
+    words.push(choices.defects[defect]+' · '+detail)
+  }
+  words.push(choices.direction[form.direction],choices.improvement[form.improvement])
+  return words.filter(Boolean)
+}
 
 const labels = { brewing: '制作中', completed: '已完成', failed: '制作失败', needs_review: '待现场核对' }
 const modes = { xbloom: 'xBloom 全机器', grind_own: '自行研磨＋xBloom', manual: '全手冲' }
@@ -19,7 +37,8 @@ function asLines(items) {
 Page({
   data: { loading:true, busy:'', error:'', notice:'', rows:[], detail:null, recipe:null, reasons:[],
     evidence:[], samples:[], events:[], showEvents:false, section:'', tasteOpen:false, canTaste:false, isOperator:false,
-    people:[], personIndex:0, score:'', words:'', nextIdea:'', revision:0, experience:'', experiences:[] },
+    people:[], personIndex:0, tasteOptions, tasteForm:tasteForm(), defectRows:[], tasteWords:[], olderTaste:null,
+    hasTaste:false, conflict:false, comparable:false, revision:0, experience:'', experiences:[] },
   onLoad(query) {
     this.requestedId = query && query.brew_id
     this.requestedTaste = !!this.requestedId && query.taste === '1'
@@ -89,31 +108,78 @@ Page({
     this.setData({section:this.data.section === section ? '' : section, showEvents:false})
   },
   openTaste() { this.setData({tasteOpen:true}) },
+  closeTaste() { this.loadFeedback(this.data.personIndex) },
+  async reloadTaste() {
+    const id = this.data.detail?.id
+    const person = this.data.people[this.data.personIndex]?.id
+    await this.reload()
+    if (this.data.error || !same(id,this.data.detail?.id)) return
+    const index = this.data.people.findIndex(p=>same(p.id,person))
+    if (index >= 0) this.loadFeedback(index)
+  },
   choosePerson(e) { this.loadFeedback(Number(e.detail.value)) },
   loadFeedback(index) {
     const person = this.data.people[index]
     const previous = this.snapshot.feedback.find(f => same(f.brew_id,this.data.detail?.id) && same(f.person_id,person?.id))
-    this.setData({ personIndex:index, archived:!!person?.archived, tasteOpen:false, score:previous?.score == null ? '' : String(previous.score),
-      words:previous?.text || '', nextIdea:previous?.next_idea || '', revision:previous?.revision || 0, notice:'', error:'' })
+    const cup = get(this.snapshot.brews,this.data.detail?.id)
+    const time = row => new Date(row?.finished_at || row?.created_at || '').getTime()
+    const earlier = this.snapshot.brews.filter(b => same(b.bean_id,cup?.bean_id) && b.mode === cup?.mode &&
+      b.status === 'completed' && time(b)<time(cup)).sort((a,b)=>time(b)-time(a))
+    const byBrew = new Map(this.snapshot.feedback.filter(f=>same(f.person_id,person?.id)).map(f=>[String(f.brew_id),f]))
+    const previousTasting = earlier.find(b=>same(b.person_id,person?.id) || byBrew.has(String(b.id)))
+    this.priorTaste = previousTasting && byBrew.get(String(previousTasting.id))
+    const form = tasteForm(previous)
+    const olderTaste = previous && (previous.score != null || previous.text || previous.next_idea)
+      ? {score:previous.score == null ? '' : String(previous.score),text:previous.text || '',next:previous.next_idea || ''} : null
+    this.setData({personIndex:index,archived:!!person?.archived,tasteOpen:false,hasTaste:!!previous,
+      revision:previous?.revision || 0,tasteWords:describeTaste(form),olderTaste,notice:'',error:'',conflict:false})
+    this.setForm(form)
   },
-  editScore(e) { this.setData({ score:e.detail.value }) },
-  editWords(e) { this.setData({ words:e.detail.value }) },
-  editNext(e) { this.setData({ nextIdea:e.detail.value }) },
+  setForm(form) {
+    const comparable = form.verdict === 'ok' && this.priorTaste?.verdict === 'ok' &&
+      form.defects.some(key=>this.priorTaste.defects?.includes(key))
+    const rows = tasteOptions.defects.map(item => ({...item,selected:form.defects.includes(item.value),
+      options:[...options(scenarios[item.value]),{value:'other',label:'都不太像，在备注里写一句'}],
+      detail:form.defect_detail[item.value] || ''}))
+    this.setData({tasteForm:form,defectRows:rows,comparable:!!comparable})
+  },
+  chooseTaste(e) {
+    if (this.data.busy || this.data.archived) return
+    const {field,value} = e.currentTarget.dataset
+    const form = {...this.data.tasteForm}
+    if (field === 'defects') {
+      form.defects = form.defects.includes(value) ? form.defects.filter(d=>d!==value) : [...form.defects,value]
+      form.defect_detail = {...form.defect_detail}
+      if (!form.defects.includes(value)) delete form.defect_detail[value]
+    } else if (field === 'detail') {
+      form.defect_detail = {...form.defect_detail,[e.currentTarget.dataset.defect]:value}
+    } else {
+      const optional = ['positive','direction','improvement'].includes(field)
+      form[field] = optional && form[field]===value ? '' : value
+      if (field === 'verdict') {
+        if (value === 'good') {form.defects=[];form.defect_detail={}}
+        else form.positive=''
+        if (value !== 'ok') {form.direction='';form.improvement=''}
+      }
+    }
+    if (form.improvement && !form.defects.some(key=>this.priorTaste?.defects.includes(key))) form.improvement=''
+    this.setForm(form)
+  },
+  editNote(e) { this.setData({tasteForm:{...this.data.tasteForm,note:e.detail.value}}) },
   editExperience(e) { this.setData({ experience:e.detail.value }) },
   async saveFeedback() {
     if (this.data.busy || this.data.archived || !this.data.canTaste) return
     this.setData({ busy:'保存反馈', error:'', notice:'' })
     try {
-      const score = this.data.score.trim() ? Number(this.data.score) : null
-      if (score != null && (!Number.isFinite(score) || score < 0 || score > 10)) throw Error('评分范围是 0–10。')
-      if (score == null && !this.data.words.trim() && !this.data.nextIdea.trim()) throw Error('请填写评分、感受或下次想法中的一项。')
+      const feedback = validateFeedback(this.data.tasteForm)
       const person = this.data.people[this.data.personIndex]
-      const saved = await store.saveFeedback({ brew_id:this.data.detail.id, person_id:person.id,
-        score,text:this.data.words,next_idea:this.data.nextIdea,revision:this.data.revision })
+      const saved = await store.saveFeedback({brew_id:this.data.detail.id,person_id:person.id,
+        expected_revision:this.data.revision,...feedback})
       this.snapshot.feedback = this.snapshot.feedback.filter(f => !(same(f.brew_id,saved.brew_id) && same(f.person_id,saved.person_id)))
       this.snapshot.feedback.push(saved)
-      this.setData({ revision:saved.revision, tasteOpen:false, notice:person.name + '的品饮反馈已保存' })
-    } catch (err) { this.setData({ error:errorText(err) }) }
+      this.loadFeedback(this.data.personIndex)
+      this.setData({notice:person.name+'的品饮反馈已保存'})
+    } catch (err) { this.setData({error:errorText(err),conflict:errorText(err).includes('品饮已变更')}) }
     finally { this.setData({ busy:'' }) }
   },
   async saveExperience() {

@@ -28,7 +28,10 @@
   },
   "simulatorPluginLibVersion": {},
   "packOptions": {
-    "ignore": [],
+    "ignore": [
+      { "type": "suffix", "value": "coffee-paper.jpg" },
+      { "type": "suffix", "value": "menu-title.png" }
+    ],
     "include": []
   },
   "editorSetting": {}

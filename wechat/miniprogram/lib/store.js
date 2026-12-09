@@ -165,6 +165,14 @@ async function cloudCall(env, action, data) {
     delete obs.trace_refs
     return result
   }
+  // Older shared workspaces accept the old preference write and silently discard
+  // its new fields. A distinct operation lets both versions reject unsafe writes.
+  if (['savePreference','createProfile','saveFeedback','saveRecipe','saveBean','importBean'].includes(action)) {
+    try { return await send('v2/'+action,data) } catch (err) {
+      if (err.message === '未知操作') throw Error('共享工作室需要更新 coffee 云函数后才能保存这次修改。')
+      throw err
+    }
+  }
   return send(action,data)
 }
 const syncing = new Map()

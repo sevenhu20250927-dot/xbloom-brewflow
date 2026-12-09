@@ -25,6 +25,14 @@ test('fictional desktop and phone deduct against one balance, and retry only onc
   assert.equal([...rows.values()].find(r=>r.bean).bean.remaining_grams,25)
   assert.equal((await apply({id:'bag',op:'stale',before:{remaining_grams:50},set:{remaining_grams:1}})).conflict,true)
   assert.equal((await apply({id:'bag',op:'large',delta:-30})).conflict,true)
+  const changeAG=(op,set,before={})=>apply({id:'bag',op,set,before})
+  const cloudBean=()=>[...rows.values()].find(row=>row.bean).bean
+  await changeAG('phone-ag',{ag_color:90,ag_estimated:true,ag_source:'missing'})
+  await changeAG('old-roaster-edit',{roaster:'虚构烘焙商'})
+  assert.equal(cloudBean().ag_source,'missing')
+  await changeAG('old-ag-edit',{ag_color:95,ag_estimated:false},{ag_color:90,ag_estimated:true})
+  assert.deepEqual([cloudBean().ag_color,cloudBean().ag_source],[95,'measured'])
+  await assert.rejects(changeAG('invalid-source',{ag_source:'guess'},{ag_source:'measured'}),/AG 来源无效/)
   owner='other'
   assert.equal((await apply({id:'bag',op:'borrow',delta:-5})).conflict,true)
 })

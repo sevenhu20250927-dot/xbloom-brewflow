@@ -1,0 +1,168 @@
+const test=require('node:test')
+const assert=require('node:assert/strict')
+const client=require('../miniprogram/lib/plan-contract')
+const cloud=require('../cloudfunctions/plan/contract')
+const {plan}=require('../miniprogram/lib/planning')
+const {baseline}=require('../miniprogram/lib/knowledge-edition')
+const bean={id:'sim-bean',name:'测试水洗',process:'水洗',ag_color:94,ag_estimated:true,flavor:'青柠 白茶'}
+const machine=client.startingPayload(bean,15,225,90)
+const recipe={id:'sim-recipe',bean_id:bean.id,mode:'xbloom',skeleton:'①',payload:machine}
+const brew={id:'sim-cup',status:'completed',bean_id:bean.id,recipe_id:recipe.id,person_id:1,mode:'xbloom',created_at:10}
+const clean={id:'sim-cup-p1',person_id:1,bean_id:bean.id,brew_id:brew.id,concentration:'just',verdict:'good',defects:[]}
+test('已在设备温度上限时保留原方，提示制作人核对',()=>{
+  const hot=structuredClone(machine)
+  hot.recipe.pours[0].temperature=95
+  const input=options({recipes:[{...recipe,payload:hot}],feedback:[{...clean,verdict:'ok',defects:['sour'],defect_detail:{sour:'nosweet'}}]})
+  for (const engine of [client,cloud]) {
+    const result=draft(engine,input).check()
+    assert.deepEqual(result.payload,hot)
+    assert.match(result.reason_code,/limit_temperature/)
+    assert.match([...result.rationale,...result.risks].join(''),/设备边界/)
+  }
+})
+function options(change={}) {
+  return {bean,dose:15,mode:'xbloom',goal:'',person_id:1,recipes:[recipe],brews:[brew],feedback:[clean],
+    experiences:[],preference:{person_id:1,target_ratio:17,bypass_ml:10,preference_text:'不可进入拟方的私人旧文本'},...change}
+}
+function draft(contract,input) {
+  const {context,messages}=contract.prepare(input,baseline)
+  const content=messages[0].content
+  const obj=JSON.parse(content.split('\n输出 JSON，字段示例：')[1])
+  return {context,obj,content,check:raw=>contract.validate(JSON.stringify(raw||obj),context)}
+}
+test('云端和手机锁定反馈调整；异人反馈与旧偏好不入提示',()=>{
+  for (const engine of [client,cloud]) {
+    const pref=draft(engine,options({brews:[],recipes:[],feedback:[]}))
+    assert.equal(pref.check().payload.recipe.grandWater,255)
+    assert.equal(pref.check().payload.bypassMl,10)
+    assert.doesNotMatch(pref.content,/不可进入拟方/)
+    const strong={...clean,concentration:'strong',verdict:'bad',defects:['bitter'],defect_detail:{bitter:'rising'}}
+    const x=draft(engine,options({feedback:[strong,{...strong,id:'sim-cup-p2',person_id:2,note:'隔离的原话'}]}))
+    assert.equal(x.check().payload.recipe.grandWater,240)
+    assert.equal(x.check().payload.bypassMl,undefined)
+    assert.doesNotMatch(x.content,/隔离的原话|不可进入拟方/)
+    assert.ok(x.content.indexOf('本人最近品饮反馈')<x.content.indexOf('库存豆卡'))
+    assert.ok(x.content.indexOf('尹壹壹经验库')<x.content.indexOf('输出约束：'))
+    const changed=structuredClone(x.obj)
+    changed.payload.recipe.grinderSize++
+    assert.throws(()=>x.check(changed),/本轮允许范围/)
+    const qa=draft(engine,options({feedback:[],dose:12}))
+    assert.equal(qa.check().payload.recipe.grandWater,180)
+    assert.equal(qa.check().reason_code,'no_feedback')
+    const foreign=draft(engine,options({feedback:[],brews:[{...brew,person_id:2}]}))
+    assert.equal(foreign.check().payload.recipe.grandWater,255)
+    assert.doesNotMatch(foreign.content,/sim-cup|sim-recipe/)
+  }
+})
+test('反馈能覆盖首杯选型；改用②或③时重新生成实质不同的参数',()=>{
+  for (const engine of [client,cloud]) for (const [defect,detail,skeleton] of [['sour','sharp','③'],['bitter','rising','②']]) {
+    const x=draft(engine,options({feedback:[{...clean,verdict:'bad',defects:[defect],defect_detail:{[defect]:detail}}]}))
+    const accepted=x.check()
+    assert.equal(accepted.skeleton,skeleton)
+    assert.match(accepted.reason_code,/switch/)
+    assert.equal(accepted.payload.recipe.grandWater,225)
+    if (skeleton==='③') assert.deepEqual(accepted.payload.recipe.pours.map(s=>s.pausing),[14,18,15,13,0])
+    else assert.deepEqual(accepted.payload.recipe.pours.map(s=>s.temperature),[93,93,88,88])
+    const wrong=structuredClone(x.obj);wrong.skeleton='①'
+    assert.throws(()=>x.check(wrong),/骨架/)
+  }
+})
+test('本地和 AI 的同豆继承、粉量缩放及陈豆过粉水/旁通一致',async()=>{
+  for (const data of [options({dose:12}),options({bean:{...bean,roast_date:'2020-01-01'},brews:[],feedback:[],recipes:[]})]) {
+    const state={...data,people:[{id:1}],preferences:[data.preference]}
+    const local=await plan({...data,state,useAI:false})
+    const generated=draft(client,data).check()
+    assert.deepEqual(local.payload,generated.payload)
+    if (data.bean.roast_date) {
+      assert.equal(local.payload.bypassMl,40);assert.equal(local.payload.bypassTempC,92)
+      assert.equal(local.payload.recipe.grandWater,195)
+    }
+  }
+})
+test('改冰饮重建三段热水程序；自磨口味调整保留机器程序并显示手动提示',async()=>{
+  for(const engine of [client,cloud]) {
+    const ice=draft(engine,options({goal:'冰饮'})).check()
+    assert.equal(ice.skeleton,'⑥')
+    assert.equal(ice.payload.recipe.grandWater,150)
+    assert.equal(ice.payload.bypassMl,undefined)
+    assert.equal(ice.payload.recipe.pours.length,3)
+    const own=options({mode:'grind_own',brews:[{...brew,mode:'grind_own'}],recipes:[{...recipe,mode:'grind_own'}],
+      feedback:[{...clean,verdict:'ok',defects:['sour'],defect_detail:{sour:'sharp'}}]})
+    const x=draft(engine,own); x.obj.rationale=['按上杯水量'];x.obj.risks=['现场核对']
+    const next=x.check()
+    assert.deepEqual(next.payload,machine)
+    assert.match(next.risks.join(''),/自己的磨豆机/)
+  }
+})
+
+test('只降低末段水温 1℃，保留段数、骨架及其余参数；点名换骨架仍可换',()=>{
+  const revision={current_payload:machine,skeleton:'①',note:'只把最后一段温度降低 1℃'}
+  for (const engine of [client,cloud]) {
+    const x=draft(engine,options({revision}))
+    x.obj.payload.recipe.pours.at(-1).temperature--
+    assert.equal(x.check().payload.recipe.pours.at(-1).temperature,machine.recipe.pours.at(-1).temperature-1)
+    for (const modify of [
+      r=>{ r.pours[0].volume+=r.pours.pop().volume; r.grinderSize++ },
+      r=>{ r.grinderSize++ },
+      r=>{ r.pours[0].temperature-- },
+      r=>{ r.pours.at(-1).temperature-=2 },
+      r=>{ r.pours.at(-1).temperature++; r.grinderSize++ }
+    ]) {
+      const wrong=structuredClone(x.obj)
+      modify(wrong.payload.recipe)
+      delete wrong.payload.recipe.grandWater
+      assert.throws(()=>x.check(wrong),/段数|变量|未指定|幅度|无关/)
+    }
+    const chosen=draft(engine,options({revision:{...revision,note:'改用五段'}})).check()
+    assert.equal(chosen.skeleton,'③'); assert.equal(chosen.payload.recipe.pours.length,5)
+    const lastPour=draft(engine,options({revision:{...revision,note:'第四段降温1℃'}}))
+    lastPour.obj.skeleton='②'
+    assert.throws(()=>lastPour.check(),/骨架/)
+  }
+})
+
+test('旧四段配方沿用时保留骨架未知；重发酵首杯新选⑤时生成长闷蒸程序',async()=>{
+  const legacy={...recipe}; delete legacy.skeleton
+  const data=options({bean:{...bean,process:'厌氧发酵',flavor:'酒香、酒酿、朗姆酒'},recipes:[legacy],feedback:[]})
+  for (const input of [data,{...data,brews:[]}]) {
+    const local=await plan({...input,state:{...input,preferences:[],people:[{id:1}]},useAI:false})
+    for (const result of [local,...[client,cloud].map(engine=>draft(engine,input).check())]) {
+      if (input.brews.length) {
+        assert.equal(result.skeleton,undefined)
+        assert.deepEqual(result.payload,machine)
+      } else {
+        assert.equal(result.skeleton,'⑤')
+        assert.equal(result.payload.recipe.pours.length,3)
+        assert.equal(result.payload.recipe.pours[0].pausing,45)
+      }
+    }
+    if (!input.brews.length) {
+      const x=draft(cloud,input)
+      x.obj.payload.recipe.pours[0].pausing=12
+      assert.throws(()=>x.check(),/闷蒸/)
+    }
+  }
+})
+
+test('同人同豆上杯待核对会提示核对，另一人的待核对杯不影响本人',async()=>{
+  const pending={...brew,status:'needs_review'}
+  const input=options({brews:[pending]})
+  for (const engine of [client,cloud]) {
+    assert.throws(()=>draft(engine,input),/冲煮记录.*核对本杯结果/)
+    assert.throws(()=>draft(engine,{...input,goal:'冰饮'}),/核对本杯结果/)
+    const other=draft(engine,{...input,feedback:[],brews:[{...pending,person_id:2}]}).check()
+    assert.equal(other.reason_code,'first_cup')
+  }
+  await assert.rejects(plan({...input,state:{...input,preferences:[],people:[{id:1}]},useAI:false}),/核对本杯结果/)
+})
+
+test('不同滤杯的手机采样时长差超过20%，保留滤杯并按品饮换骨架',()=>{
+  const prior={...brew,id:'prior',created_at:1,observations:{dripper:'V60',curve_snapshot:{duration_s:100,flags:[]}}}
+  const latest={...brew,observations:{dripper:'Origami',curve_snapshot:{duration_s:121,flags:[]}}}
+  const bad={...clean,verdict:'bad',defects:['thin'],defect_detail:{thin:'all'}}
+  for (const engine of [client,cloud]) {
+    const x=draft(engine,options({brews:[latest,prior],feedback:[bad]}))
+    assert.match(x.content,/Origami/); assert.match(x.content,/V60/)
+    assert.equal(x.check().skeleton,'③')
+  }
+})

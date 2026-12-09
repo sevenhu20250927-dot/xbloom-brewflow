@@ -23,7 +23,11 @@
   </view>
   <view class="card" wx:if="{{editingPreference}}">
     <label>昵称<input class="search" value="{{editName}}" maxlength="40" bindinput="typeName"/></label>
-    <label>口味偏好<textarea class="search" value="{{editTaste}}" maxlength="2000" bindinput="typePref" placeholder="例如喜欢轻盈、花香明显的咖啡"/></label>
+    <view class="head">过粉比 · 1:{{editRatio}}</view>
+    <slider min="14" max="17" step="1" value="{{editRatio}}" bindchange="chooseRatio" activeColor="#49666b" aria-label="偏好的过粉比"/>
+    <view class="meta">15 g 豆用 {{15 * editRatio}} ml 水冲过粉床。{{adding || !ratioConfirmed ? '滑动确认个人过粉比，未设置时首杯用 1:16。' : '保存后用于首杯拟方。'}}</view>
+    <label class="bypass-pref">普通豆额外旁通 10 ml<switch checked="{{editBypass}}" color="#49666b" bindchange="chooseBypass"/></label>
+    <view wx:if="{{!adding && preference}}" class="meta">以前记录的口味 · {{preference}}（只读）</view>
     <view class="actions">
       <button class="small" bindtap="savePref" disabled="{{!!busy}}">保存</button>
       <button class="small" bindtap="closeProfile" disabled="{{!!busy}}">取消</button>
@@ -56,7 +60,7 @@
       </view>
       <view wx:if="{{scope==='taste'}}" class="card">
         <view class="head">{{personName}} 的口味</view>
-        <view class="meta">{{preference || '还没有记录长期口味偏好。'}}</view>
+        <view class="meta">{{ratioConfirmed ? '偏好过粉比' : '默认过粉比'}} 1:{{targetRatio}} · {{bypassMl ? '普通豆旁通 10 ml' : '普通豆关闭旁通'}}</view>
         <view class="actions">
           <button class="small" bindtap="editProfile" disabled="{{!!busy}}">编辑口味</button>
           <button class="small" bindtap="aiMenu" disabled="{{!!busy}}" loading="{{busy==='根据口味选豆'}}">{{hasAI ? '重新推荐' : '用 DeepSeek 推荐'}}</button>

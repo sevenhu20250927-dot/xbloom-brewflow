@@ -3,6 +3,18 @@ const words = require('./selection-data')
 const matches = (text, list) => list.filter(word => text.includes(word))
 const patterns = Object.fromEntries(Object.entries(words.patterns).map(([key, re]) => [key, new RegExp(re)]))
 
+function requestedSkeleton(note) {
+  const request=(note||'').trim().replace(/[。！!]$/,'').trim()
+  if (patterns.request.test(request)) return '①'
+  if (patterns.request_more.test(request)) return '③'
+  const match=/^(?:请)?(?:换成|换到|改为|改用|切换到|采用|使用|用)?\s*(?:骨架)?\s*([①-⑦]|冰饮|冰冲|[四五45]段)(?:骨架|框架)?$/.exec(request)
+  if (!match) return null
+  const target=match[1]
+  if (target.length===1) return target
+  if (target.startsWith('冰')) return '⑥'
+  return /^[五5]/.test(target) ? '③' : '①'
+}
+
 function primarySkeleton(bean, target, process, washed, estimatedWashed) {
   const ag = Number(bean.ag_color)
   if (!Number.isFinite(ag) || ag < 90 || /冰|陈豆|老豆/.test(target) || bean.roast_age_days >= 90) return null
@@ -69,4 +81,4 @@ function verify(decision, result, refs) {
   if (decision.primary === '①') throw Error('水洗 AG 为估值时优先①四段。改用③五段须在理由中引用本杯明确要求或同豆品饮依据，并引用对应来源。请重新拟方。')
   throw Error('本豆优先③五段。改用①四段须在理由中引用本杯明确要求或同豆具体反证，并引用对应来源。请重新拟方。')
 }
-module.exports = {selection,verify}
+module.exports = {selection,verify,requestedSkeleton}

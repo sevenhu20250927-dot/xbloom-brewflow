@@ -24,3 +24,9 @@
 .records .folds .fold {display:flex;align-items:center;justify-content:space-between;width:100%;margin:0;padding:22rpx 0;border-radius:0;background:transparent;color:var(--ink);text-align:left;border-bottom:1rpx solid var(--paper)}
 .fold-mark {color:var(--accent)}
 .fold-body {padding:10rpx 0 24rpx}
+.taste-label {margin:18rpx 0 8rpx;color:var(--ink);font-weight:550;font-size:27rpx}
+.taste-choices,.taste-saved {display:flex;align-items:center;flex-wrap:wrap;gap:8rpx}
+.records .taste-choices .taste-choice {margin:0;padding:8rpx 18rpx;background:var(--paper);color:var(--ink);font-size:25rpx}
+.records .taste-choices .chosen {background:var(--accent);color:var(--paper)}
+.taste-saved text {padding:5rpx 12rpx;border-radius:10rpx;background:var(--paper);font-size:25rpx}
+.legacy-taste {margin-top:14rpx;padding-top:10rpx;border-top:1rpx solid var(--rule)}

@@ -15,7 +15,7 @@
   <view wx:if="{{error}}" class="error">{{error}}</view><view wx:if="{{notice}}" class="notice">{{notice}}</view>
   <view wx:if="{{editing}}" class="card">
     <view class="name">{{photoDraft?'核对豆袋识别结果':newBean?'录入新豆':'修改豆卡'}}</view>
-    <view wx:if="{{photoDraft}}" class="muted">核对袋标，再填实际余量。未标 AG 时按估值 90 保存。</view>
+    <view wx:if="{{photoDraft}}" class="muted">核对袋标，再填实际余量。未标 AG 可留空。</view>
     <label wx:for="{{textFields}}" wx:key="key" class="label">{{item.label}}{{item.required?' *':''}}
       <input class="field" data-field="{{item.key}}" value="{{form[item.key]}}" maxlength="1200" bindinput="update"/>
     </label>
@@ -25,9 +25,9 @@
       <label class="label">总克数 / g<input class="field" type="digit" data-field="total_grams" value="{{form.total_grams}}" bindinput="update"/></label>
       <label class="label">剩余克数 / g<input class="field" type="digit" data-field="remaining_grams" value="{{form.remaining_grams}}" bindinput="update"/></label>
       <label class="label">采购总价 / 元<input class="field" type="digit" data-field="price_total" value="{{form.price_total}}" bindinput="update"/></label>
-      <label class="label">AG 色值<input class="field" type="digit" data-field="ag_color" value="{{form.ag_color}}" bindinput="update"/></label>
+      <label class="label">AG 色值<input class="field" type="digit" data-field="ag_color" placeholder="未提供时暂估 90" value="{{form.ag_color}}" bindinput="update"/></label>
     </view>
-    <label class="row">AG 为估值或来源待核实<switch color="#49666b" checked="{{form.ag_estimated}}" data-field="ag_estimated" bindchange="update"/></label>
+    <label wx:if="{{form.ag_color}}" class="row">AG 为估值或来源待核实<switch color="#49666b" checked="{{form.ag_estimated}}" data-field="ag_estimated" bindchange="update"/></label>
     <view class="actions"><button class="primary" disabled="{{busy}}" loading="{{busy}}" bindtap="save">保存豆卡</button><button disabled="{{busy}}" bindtap="close">返回</button></view>
   </view>
   <block wx:else>
@@ -62,7 +62,7 @@
       <view class="muted">{{item.origin}} {{item.process}} {{item.variety}}</view>
       <view wx:if="{{item.flavor}}" class="muted">{{item.flavor}}</view>
       <view>余 {{item.remaining_grams}} g <text wx:if="{{operator}}">／总 {{item.totalLabel}}</text></view>
-      <view class="muted">AG {{item.ag_color}} {{item.ag_estimated !== false?'（估值或待核实）':''}} {{item.roast_date}} {{item.storage_state}}</view>
+      <view class="muted">AG {{item.agLabel}} {{item.roast_date}} {{item.storage_state}}</view>
       <button wx:if="{{operator}}" class="edit" size="mini" disabled="{{busy}}" data-id="{{item.id}}" bindtap="edit">修改豆卡</button>
       <button wx:if="{{operator && item.remaining_grams > 0}}" size="mini" disabled="{{busy || syncing}}" data-id="{{item.id}}" bindtap="consumeBag">整袋标为已消耗</button>
     </view>

@@ -35,3 +35,4 @@ textarea.search {height:140rpx;border-radius:24rpx}
 .queue-header,.waiting .head {font-weight:700}
 .menu .waiting {box-shadow:inset 0 0 0 2rpx var(--canvas)}
 .waiting-state {display:inline-block;padding:2rpx 14rpx;background:var(--accent);border-radius:24rpx;color:var(--surface);font-size:25rpx;font-weight:700}
+.bypass-pref {display:flex;align-items:center;justify-content:space-between;margin:22rpx 0}

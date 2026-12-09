@@ -3,7 +3,7 @@ const {frames} = require('./protocol')
 
 const personal = require('./personal-deepseek')
 const contract = require('./plan-contract')
-const beanFields = ['id','name','roaster','origin','process','flavor','roast_date','variety','roast_level','ag_color','ag_estimated','storage_state']
+const beanFields = ['id','name','roaster','origin','process','flavor','roast_date','variety','roast_level','ag_color','ag_estimated','ag_source','storage_state']
 async function personalResult(input) {
   const edition = input.task === 'recommendation' ? undefined : await require('./published-knowledge').forPlanning()
   const {messages,context} = contract.prepare(input,edition)
@@ -28,13 +28,13 @@ async function deepseek(input) {
   let submitted
   let reached = false
   // A client timeout may occur while the already-claimed inference is still running.
-  call({action:'submit',request_id:id,input}).then(reply=>{ submitted = reply },()=>{})
+  call({action:'v2/submit',request_id:id,input}).then(reply=>{ submitted = reply },()=>{})
   const start = Date.now()
   while (Date.now() - start < 325000) {
     await sleep(1800)
     let reply = submitted
     if (!reply) {
-      try { reply = await call({action:'status',id}) } catch (_) { /* resume on the same ID */ }
+      try { reply = await call({action:'v2/status',id}) } catch (_) { /* resume on the same ID */ }
     }
     if (reply && reply.ok) {
       const job = reply.data
@@ -43,6 +43,7 @@ async function deepseek(input) {
       if (job.status === 'failed') throw Error(job.error || 'DeepSeek 本次拟方失败')
       submitted = null
     } else if (reply && reply.code !== 'not_found') {
+      if (reply.message==='拟方请求或编号无效') throw Error('共享工作室需要更新 plan 云函数才能使用新版拟方。')
       throw Error(reply.message || '云函数未返回有效结果')
     } else if (!reached && Date.now() - start > 30000) {
       throw Error('未能确认云端收到任务，请核对云函数部署与网络。请求编号 '+id)
@@ -50,58 +51,63 @@ async function deepseek(input) {
   }
   throw Error('未收到任务结果，请凭编号 '+id+' 核对云端状态。')
 }
-function rule({bean, dose, mode, goal, currentDraft, note, state}) {
-  const target = (currentDraft ? note : goal).trim()
-  if (!['','保持','保持当前','保持当前参数','更甜','更干净','减少苦','更浓','更清爽','1:15','1:16'].includes(target)) {
-    throw Error('规则草案支持保持、更甜、更干净、减少苦、更浓、更清爽、1:15 及 1:16。自由描述请使用 DeepSeek。')
+function rule(input) {
+  const plan=contract.buildPlan(input)
+  const {payload,route,identity,enforceCup}=plan
+  const {bean,dose,mode,goal,revision}=input
+  const target=(revision?revision.note:goal).trim()
+  const adjusts={'更甜':['grind',-1],'更干净':['grind',1],'减少苦':['temperature',-1],'更浓':['water',-1],'更清爽':['water',1]}
+  let draft=payload, adjustmentNotice=''
+  if (!['','保持','保持当前','保持当前参数','1:14','1:15','1:16','1:17','冰冲','冰饮','陈豆方案','老豆方案'].includes(target) && !adjusts[target] &&
+      !plan.structureRequest && !plan.decision?.candidates.some(c=>c.source==='request')) {
+    throw Error('本地规则支持保持、更甜、更干净、减少苦、更浓、更清爽或指定 1:14–1:17。自由描述可选 DeepSeek。')
   }
-  const base = currentDraft || state.recipes.find(r=>r.bean_id===bean.id && r.mode===mode && r.payload.doseGrams===dose)
-  const water = dose * (target==='1:15' ? 15 : 16)
-  const payload = base ? JSON.parse(JSON.stringify(base.payload)) : contract.startingPayload(bean,dose,water)
-  const r = payload.recipe
-  if (target==='更甜') r.grinderSize--
-  if (target==='更干净') r.grinderSize++
-  if (target==='减少苦') r.pours.forEach(p=>p.temperature--)
-  if (['更浓','更清爽','1:15','1:16'].includes(target)) {
-    const diff = ['1:15','1:16'].includes(target) ? water-r.grandWater : (target==='更浓'?-dose:dose)
-    r.grandWater += diff
-    r.pours[r.pours.length-1].volume += diff
+  const {resize,adjustOne}=require('./plan-payload')
+  // A new general goal cannot silently stack another change onto the tasted cup.
+  if (adjusts[target] && (!enforceCup || revision)) {
+    const [axis,delta]=adjusts[target]
+    if (axis==='water') {
+      if (route.target_ratio===13 && route.bypass_ml===40) throw Error('陈豆方案固定 1:13 过粉，请保留该结构。')
+      const next=payload.recipe.grandWater/dose+delta
+      if (next<14 || next>17) adjustmentNotice='本次调整会超出常规过粉比 1:14–1:17，已保留当前水量。'
+      else draft=resize(payload,dose,next,payload.bypassMl||0)
+    } else adjustmentNotice=adjustOne(payload,{axis,delta},mode) || ''
   }
-  if (payload.doseGrams!==dose || r.rpm!==60 || r.grinderSize<48 || r.grinderSize>55 || (target==='更浓' && r.grandWater<14*dose)) {
-    throw Error('调整超出本地规则的粉量、粉水比或研磨范围，请人工核对')
-  }
-  frames(payload)
-  return {title:bean.name+' · '+(target || '参考配方'),mode,goal,payload,rationale:[(base?'参考同豆配方 '+base.title:'按豆卡选用四段起点')+'，'+r.grinderSize+' 档、'+r.grandWater+' ml 过粉水。'],
-    risks:[bean.ag_estimated?'AG 为库存估值，风味待首杯验证':'请按本杯品饮复核。'],evidence:[],source:'本地规则'}
+  frames(draft)
+  const message=[route.userMessage,adjustmentNotice,
+    '过粉水 '+draft.recipe.grandWater+' ml，旁通 '+(draft.bypassMl||0)+' ml。'].filter(Boolean)
+  return {title:bean.name+' · '+(target||'本杯配方'),mode,goal,payload:draft,
+    ...(identity?{skeleton:identity}:{}),reason_code:route.reason_code,rationale:message,
+    risks:[plan.card.ag_source!=='measured'?'AG 未实测，继续以本杯品饮核对。':'请按本杯品饮复核。'],
+    evidence:[],source:'本地规则'}
 }
 async function plan(options) {
-  if (!options.useAI) return rule(options)
   const {bean,dose,mode,goal,state,person_id,currentDraft,note} = options
-  const same = item=>item.bean_id===bean.id
-  const brews = state.brews.filter(same).filter(b=>b.status!=='cancelled')
-  const feedback = state.feedback.filter(f=>brews.some(b=>b.id===f.brew_id))
+  const pref=contract.personalPreference(state.preferences.find(p=>String(p.person_id)===String(person_id)),person_id)
   const input = {bean,dose,mode,goal,person_id,person_name:(state.people.find(p=>p.id===person_id)||{}).name,
-    recipes:state.recipes.filter(same).map(r=>project(r,['id','mode','title','payload','rationale','risks'])),
-    brews,feedback,experiences:state.experiences.filter(same),
-    preference:state.preferences.find(p=>p.person_id===person_id) || null,
-    revision:currentDraft ? {current_payload:currentDraft.payload,previous_rationale:currentDraft.rationale,note} : null}
+    ...contract.planningHistory(bean.id,person_id,state),preference:pref,
+    revision:currentDraft ? {current_payload:currentDraft.payload,skeleton:currentDraft.skeleton,note} : null}
+  if (!options.useAI) return rule(input)
+  input.bean=project(bean,beanFields)
   let draft
   if (personal.configured()) {
-    input.bean = project(bean,beanFields)
-    input.feedback = feedback.filter(f => f.person_id === person_id)
-    input.brews = brews.map(b => project(b,['id','bean_id','recipe_id','mode','status','created_at','finished_at']))
     draft = await personalResult(input)
   } else draft = await deepseek(input)
   frames(draft.payload)
   if (draft.payload.doseGrams !== dose) throw Error('本杯粉量与审核条件不一致')
   return draft
 }
+function menuPreference(row) {
+  if (!row) return null
+  const pref=contract.personalPreference(row,row.person_id)
+  return Object.keys(pref).length ? pref : null
+}
 async function recommend({state,person_id}) {
   if (!personal.configured()) return deepseek({task:'recommendation',person_id})
   const candidates = state.beans.filter(b => b.remaining_grams >= 8).map(b => project(b,beanFields))
   if (!candidates.length) return {items:[]}
   const preference = state.preferences.find(p => p.person_id === person_id)
-  return personalResult({task:'recommendation',person_id,candidates,preference:preference?.preference_text || '',
-    feedback:state.feedback.filter(f => f.person_id === person_id).map(f => project(f,['brew_id','bean_id','score','text','next_idea']))})
+  return personalResult({task:'recommendation',person_id,candidates,preference:menuPreference(preference),
+    feedback:state.feedback.filter(f => f.person_id === person_id).map(f => project(f,contract.reviewFields))})
 }
 module.exports = {plan,recommend}

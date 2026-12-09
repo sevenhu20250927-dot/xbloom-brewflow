@@ -4,10 +4,11 @@ const ble = require('../../lib/ble')
 const protocol = require('../../lib/protocol')
 const tuning = require('../../lib/recipe-tuning')
 const { cupRate } = require('../../lib/flow-series')
+const { curveSnapshot } = require('../../lib/feedback-decision')
 
 const modes = [
   { id: 'xbloom', text: 'xBloom 研磨＋冲煮' },
-  { id: 'grind_own', text: '自行研磨＋xBloom 冲煮' },
+  { id: 'grind_own', text: '自己磨豆 · xBloom 只冲煮' },
   { id: 'manual', text: '全手冲' },
 ]
 const drippers = ['默认平底滤杯', 'V60', 'Origami']
@@ -52,16 +53,31 @@ Page({
   },
   onShow() {
     this.hidden = false
+    this.keepBrewScreenOn(this.data.phase === 'running')
     if (this.snapshot && this.data.phase === 'pick' && !this.data.busy) this.reload()
     if (this.data.phase === 'prepare' && !this.data.connected && !this.data.busy) this.autoConnect()
   },
-  onHide() { this.hidden = true },
+  onHide() {
+    this.hidden = true
+    this.keepBrewScreenOn(false)
+  },
   onUnload() {
     this.closed = true
+    this.keepBrewScreenOn(false)
     if (this.active && !this.finishing && this.data.phase === 'running') {
       this.finish('needs_review', '页面关闭，制作结果待人工核对').catch(() => {})
     }
     if (this.attached || this.connecting) ble.disconnect().catch(() => {})
+  },
+  keepBrewScreenOn(running) {
+    const keepScreenOn = Boolean(running && !this.hidden && !this.closed)
+    if (keepScreenOn === Boolean(this.screenAwake) || typeof wx.setKeepScreenOn !== 'function') return
+    this.screenAwake = keepScreenOn
+    wx.setKeepScreenOn({keepScreenOn, fail: () => {
+      if (this.screenAwake !== keepScreenOn) return
+      this.screenAwake = !keepScreenOn
+      if (keepScreenOn && !this.closed && !this.hidden) wx.showToast({title:'未能开启屏幕常亮',icon:'none'})
+    }})
   },
   async reload() {
     const serial = this.reloadSerial = (this.reloadSerial || 0) + 1
@@ -76,7 +92,7 @@ Page({
       const orders = state.orders.filter(order => order.status === 'ordered')
         .sort((a,b) => String(a.created_at || '').localeCompare(String(b.created_at || '')))
         .map(order => ({
-          id:order.id, beanName:get(state.beans,order.bean_id)?.name || '咖啡豆',
+          id:order.id, mode:order.mode, beanName:get(state.beans,order.bean_id)?.name || '咖啡豆',
           personName:get(state.people,order.person_id)?.name || '点单人',
           modeLabel:get(modes,order.mode)?.text || '制作方式待确认', note:order.note || '',
         }))
@@ -125,6 +141,29 @@ Page({
     this.listRecipes()
   },
   selectOrder(e) { this.selectOrderId(e.currentTarget.dataset.id) },
+  setOrderMode(e) {
+    const {id, mode} = e.currentTarget.dataset
+    const next = mode || modes[Number(e.detail.value)]?.id
+    const order = get(this.snapshot.orders,id)
+    if (this.data.phase !== 'pick' || !this.data.isOperator || !order || !modes.some(m => m.id === next)) return
+    return this.task('选择制作方式',async () => {
+      if (order.mode !== next) {
+        try {
+          const updated = await store.updateOrder({id:order.id,expected_revision:order.revision || 0,
+            person_id:order.person_id,bean_id:order.bean_id,mode:next,note:order.note || ''})
+          if (this.closed) return
+          this.snapshot.orders = this.snapshot.orders.map(o => same(o.id,updated.id) ? updated : o)
+          const modeLabel = get(modes,updated.mode).text
+          this.setData({orders:this.data.orders.map(row => same(row.id,updated.id) ? {...row,mode:updated.mode,modeLabel} : row)})
+          if (same(this.data.orderId,id)) this.orderRevision = updated.revision
+        } catch (err) {
+          await this.reload()
+          throw err
+        }
+      }
+      this.selectOrderId(id)
+    })
+  },
   editOrder(e) {
     const order = get(this.snapshot.orders,e.currentTarget.dataset.id)
     if (this.data.busy || order?.status !== 'ordered') return
@@ -369,6 +408,7 @@ Page({
       this.samples = []; this.events = []
       this.setData({ phase: 'running', brewId: this.active.id, readings: emptyReadings, result: '',
         status: mode === 'manual' ? '手冲进行中，完成后记录结果。' : '正在装载当杯配方' })
+      this.keepBrewScreenOn(true)
       if (mode === 'manual') return
       try {
         await ble.load(this.recipe.payload, mode)
@@ -430,12 +470,15 @@ Page({
   async finish(status, message, machineEnded = false, consumed = null) {
     if (this.finishing || !this.active) return
     this.finishing = true
+    this.keepBrewScreenOn(false)
     const completion = machineEnded ? 'program_ended' : this.active.mode === 'manual' ? 'manual' : 'unconfirmed'
     const observations = { ...this.previousObs, dripper: drippers[this.data.dripperIndex],
       consumption_source: machineEnded ? 'reviewed_recipe_dose' : consumed == null ? 'unknown' : 'operator_report',
       machine_completion: this.previousObs?.machine_completion || completion,
       note: message, elapsed_s: this.samples.length ? this.samples[this.samples.length - 1].elapsedS : null,
       samples: this.samples.slice(), events: this.events.slice() }
+    const snapshot = curveSnapshot(observations,this.recipe?.payload)
+    if (snapshot) observations.curve_snapshot = snapshot
     const params = { id: this.active.id, status, observations,
       consumption_g: machineEnded ? this.recipe.payload.doseGrams : consumed }
     this.pendingFinish = params

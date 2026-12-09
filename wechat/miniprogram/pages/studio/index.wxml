@@ -30,6 +30,7 @@
       </view>
       <view wx:else class="order-actions">
         <button class="make-order" data-id="{{item.id}}" bindtap="selectOrder" disabled="{{!!busy || !!editing}}">去制作</button>
+        <button wx:if="{{item.mode !== 'grind_own'}}" data-id="{{item.id}}" data-mode="grind_own" bindtap="setOrderMode" disabled="{{!!busy || !!editing}}">自己磨豆 · 只冲煮</button>
         <button data-id="{{item.id}}" bindtap="editOrder" disabled="{{!!busy || !!editing}}">编辑</button>
         <button data-id="{{item.id}}" bindtap="cancelOrder" disabled="{{!!busy || !!editing}}">取消</button>
       </view>
@@ -37,7 +38,7 @@
   </block>
   <view wx:elif="{{phase === 'pick' && orderId}}" class="panel">
     <view class="heading">本单制作设置</view>
-    <view class="line">{{modes[modeIndex].text}}</view>
+    <picker range="{{modes}}" range-key="text" value="{{modeIndex}}" data-id="{{orderId}}" bindchange="setOrderMode" disabled="{{!!busy}}"><view class="field">制作方式 · {{modes[modeIndex].text}} ﹀</view></picker>
     <picker range="{{doses}}" value="{{doseIndex}}" bindchange="chooseDose" disabled="{{!!busy}}"><view class="field">粉量 · {{doses[doseIndex]}} g</view></picker>
     <view wx:if="{{savedRecipes.length}}" class="section">沿用已存配方</view>
     <button wx:for="{{savedRecipes}}" wx:key="id" data-id="{{item.id}}" bindtap="showSaved" disabled="{{!!busy}}">{{item.title}} · {{item.date}}</button>
@@ -49,7 +50,7 @@
 
   <view wx:elif="{{phase === 'review'}}" class="panel">
     <view class="heading">{{draft.title}}</view>
-    <view>{{savedId ? '已存配方' : draft.source || (useAI ? 'DeepSeek 拟方' : '本地规则草案')}} · {{modes[modeIndex].text}}</view>
+    <view>{{savedId ? '已存配方' : draft.source || (useAI ? 'DeepSeek 拟方' : '本地规则草案')}} · {{modes[modeIndex].text}}<text wx:if="{{draft.skeleton}}"> · 骨架 {{draft.skeleton}}</text></view>
     <view class="figures">
       <view><text class="figure-label">用豆</text><text class="figure-value">{{draft.payload.doseGrams}} g</text></view>
       <view><text class="figure-label">过粉水</text><text class="figure-value">{{draft.payload.recipe.grandWater}} ml</text></view>

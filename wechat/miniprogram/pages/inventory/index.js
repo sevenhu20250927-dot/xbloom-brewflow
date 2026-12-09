@@ -1,4 +1,5 @@
 const store = require('../../lib/store')
+const {agSource} = require('../../lib/feedback-decision')
 const {recognize,recognizeText} = require('../../lib/bean-photo')
 
 const textFields = [
@@ -8,12 +9,13 @@ const textFields = [
   {key:'flavor',label:'风味描述'}
 ]
 const labels = {total_grams:'总克数',remaining_grams:'剩余克数',price_total:'采购总价',ag_color:'AG 色值'}
-const cardFields = ['id',...textFields.map(f => f.key),...Object.keys(labels),'ag_estimated','roast_date']
+const cardFields = ['id',...textFields.map(f => f.key),...Object.keys(labels),'ag_estimated','ag_source','roast_date']
 function asForm(bean = {}) {
-  const f = {ag_estimated:bean.ag_color == null || bean.ag_estimated !== false}
+  const source = agSource(bean)
+  const f = {ag_estimated:source !== 'measured'}
   for (const k of cardFields) {
-    if (k === 'id' || k === 'ag_estimated') continue
-    f[k] = bean[k] == null ? (k === 'ag_color' ? '90' : '') : String(bean[k])
+    if (k === 'id' || k === 'ag_estimated' || k === 'ag_source') continue
+    f[k] = bean[k] == null || (k === 'ag_color' && source === 'missing') ? '' : String(bean[k])
   }
   return f
 }
@@ -33,6 +35,7 @@ function checked(form, allowUnknownTotal) {
   if (data.total_grams != null && data.remaining_grams > data.total_grams) throw Error('剩余克数不能大于总克数')
   if (data.ag_color > 150) throw Error('AG 色值超出范围')
   data.ag_estimated = !form.ag_color.trim() || form.ag_estimated
+  data.ag_source = form.ag_color.trim() ? (data.ag_estimated ? 'estimated' : 'measured') : 'missing'
   data.roast_date = form.roast_date || ''
   return data
 }
@@ -87,7 +90,7 @@ Page({
     const rows = beans.filter(b => (b.remaining_grams === 0) === this.data.history &&
       (!needle || [b.name,b.roaster,b.origin,b.flavor,b.process].some(v => String(v || '').toLowerCase().includes(needle))))
     this.setData({consumedCount,stockCount:beans.length-consumedCount,
-      beanList:rows.map(b => ({...b,totalLabel:b.total_grams == null ? '未知' : b.total_grams + ' g'}))})
+      beanList:rows.map(b => ({...b,agLabel:agSource(b) === 'missing' ? '未提供（拟方暂估 90）' : b.ag_color + (agSource(b) === 'measured' ? '（实测）' : '（估值或待核实）'),totalLabel:b.total_grams == null ? '未知' : b.total_grams + ' g'}))})
   },
   search(e){ this.setData({query:e.detail.value}); this.filter(e.detail.value) },
   chooseList(e) {

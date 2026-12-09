@@ -25,29 +25,60 @@
     <view wx:if="{{canTaste}}" class="panel">
       <view class="record-head">
         <view class="heading">品饮记录</view>
-        <button wx:if="{{!tasteOpen && !archived}}" class="taste-action" bindtap="openTaste">{{revision ? '编辑' : '写品饮'}}</button>
+        <button wx:if="{{!tasteOpen && !archived}}" class="taste-action" bindtap="openTaste">{{tasteWords.length ? '编辑' : (olderTaste ? '补充品饮' : '写品饮')}}</button>
       </view>
       <picker wx:if="{{isOperator}}" range="{{people}}" value="{{personIndex}}" range-key="name" bindchange="choosePerson" disabled="{{!!busy}}"><view class="taste-person">{{people[personIndex].name}} 的记录 ›</view></picker>
       <view wx:else class="taste-person">{{people[personIndex].name}} 的记录</view>
       <block wx:if="{{tasteOpen}}">
-        <view class="sub">{{archived ? '该用户已删除 · ' : ''}}{{revision ? (archived ? '已留反馈' : '已留反馈，可修改') : '尚无反馈'}}</view>
-        <input class="field" type="digit" value="{{score}}" bindinput="editScore" placeholder="评分 / 10（选填）" disabled="{{!!busy || archived}}"/>
-        <textarea class="field" value="{{words}}" bindinput="editWords" placeholder="喝到什么？保留原话" disabled="{{!!busy || archived}}"/>
-        <input class="field" value="{{nextIdea}}" bindinput="editNext" placeholder="下次想怎么调？（选填）" disabled="{{!!busy || archived}}"/>
-        <button class="main" disabled="{{!!busy || archived}}" loading="{{busy === '保存反馈'}}" bindtap="saveFeedback">保存反馈</button>
+        <view class="taste-label">浓度</view>
+        <view class="taste-choices"><button wx:for="{{tasteOptions.concentration}}" wx:key="value" class="taste-choice {{tasteForm.concentration === item.value ? 'chosen' : ''}}" data-field="concentration" data-value="{{item.value}}" bindtap="chooseTaste" aria-pressed="{{tasteForm.concentration === item.value}}">{{item.label}}</button></view>
+        <view class="taste-label">整体喝起来怎么样？</view>
+        <view class="taste-choices"><button wx:for="{{tasteOptions.verdict}}" wx:key="value" class="taste-choice {{tasteForm.verdict === item.value ? 'chosen' : ''}}" data-field="verdict" data-value="{{item.value}}" bindtap="chooseTaste" aria-pressed="{{tasteForm.verdict === item.value}}">{{item.label}}</button></view>
+        <block wx:if="{{tasteForm.verdict === 'good'}}">
+          <view class="sub">有明显毛病可以选「还行」。</view>
+          <view class="taste-label">最喜欢哪一点？（选填）</view>
+          <view class="taste-choices"><button wx:for="{{tasteOptions.positive}}" wx:key="value" class="taste-choice {{tasteForm.positive === item.value ? 'chosen' : ''}}" data-field="positive" data-value="{{item.value}}" bindtap="chooseTaste" aria-pressed="{{tasteForm.positive === item.value}}">{{item.label}}</button></view>
+        </block>
+        <block wx:elif="{{tasteForm.verdict}}">
+          <view class="taste-label">哪些地方不合口味？（可多选）</view>
+          <view class="taste-choices"><button wx:for="{{defectRows}}" wx:key="value" class="taste-choice {{item.selected ? 'chosen' : ''}}" data-field="defects" data-value="{{item.value}}" bindtap="chooseTaste" aria-pressed="{{item.selected}}">{{item.label}}</button></view>
+          <block wx:for="{{defectRows}}" wx:key="value" wx:for-item="defect">
+            <block wx:if="{{defect.selected}}">
+              <view class="taste-label">这杯的「{{defect.label}}」更像哪一种？</view>
+              <view class="taste-choices"><button wx:for="{{defect.options}}" wx:key="value" class="taste-choice {{defect.detail === item.value ? 'chosen' : ''}}" data-field="detail" data-defect="{{defect.value}}" data-value="{{item.value}}" bindtap="chooseTaste" aria-pressed="{{defect.detail === item.value}}">{{item.label}}</button></view>
+            </block>
+          </block>
+          <block wx:if="{{tasteForm.verdict === 'ok'}}">
+            <view class="taste-label">下一杯想怎么试？（选填）</view>
+            <view class="taste-choices"><button wx:for="{{tasteOptions.direction}}" wx:key="value" class="taste-choice {{tasteForm.direction === item.value ? 'chosen' : ''}}" data-field="direction" data-value="{{item.value}}" bindtap="chooseTaste" aria-pressed="{{tasteForm.direction === item.value}}">{{item.label}}</button></view>
+          </block>
+          <block wx:if="{{comparable}}">
+            <view class="taste-label">和上杯相比，相同的毛病有改善吗？（选填）</view>
+            <view class="taste-choices"><button wx:for="{{tasteOptions.improvement}}" wx:key="value" class="taste-choice {{tasteForm.improvement === item.value ? 'chosen' : ''}}" data-field="improvement" data-value="{{item.value}}" bindtap="chooseTaste" aria-pressed="{{tasteForm.improvement === item.value}}">{{item.label}}</button></view>
+          </block>
+        </block>
+        <textarea class="field" value="{{tasteForm.note}}" maxlength="2000" bindinput="editNote" placeholder="备注 · 还喝到了什么？" disabled="{{!!busy}}"/>
+        <button wx:if="{{conflict}}" bindtap="reloadTaste" disabled="{{!!busy}}">重新读取最新反馈</button>
+        <button wx:else class="main" disabled="{{!!busy || archived}}" loading="{{busy === '保存反馈'}}" bindtap="saveFeedback">保存品饮</button>
+        <button class="quiet" disabled="{{!!busy}}" bindtap="closeTaste">取消编辑</button>
       </block>
       <block wx:else>
-        <view wx:if="{{revision && score}}" class="taste-score">{{score}} / 10</view>
-        <view wx:if="{{revision && words}}" class="taste-quote">{{words}}</view>
-        <view wx:if="{{revision && nextIdea}}" class="sub">下次 · {{nextIdea}}</view>
+        <view wx:if="{{tasteWords.length}}" class="taste-saved"><text wx:for="{{tasteWords}}" wx:key="*this">{{item}}</text></view>
+        <view wx:if="{{tasteForm.note}}" class="taste-quote">{{tasteForm.note}}</view>
         <view wx:if="{{archived}}" class="sub">该用户已删除</view>
-        <view wx:elif="{{!revision}}" class="sub">还没有品饮记录</view>
+        <view wx:elif="{{!hasTaste}}" class="sub">还没有品饮记录</view>
       </block>
+      <view wx:if="{{olderTaste}}" class="legacy-taste">
+        <view class="sub">以往的品饮记录</view>
+        <view wx:if="{{olderTaste.score !== ''}}" class="taste-score">{{olderTaste.score}} / 10</view>
+        <view wx:if="{{olderTaste.text}}" class="taste-quote">{{olderTaste.text}}</view>
+        <view wx:if="{{olderTaste.next}}" class="sub">下次 · {{olderTaste.next}}</view>
+      </view>
     </view>
     <view wx:if="{{recipe}}" class="panel">
       <view class="heading">本杯配方</view>
       <view wx:if="{{recipe.title}}" class="recipe-name">{{recipe.title}}</view>
-      <view class="recipe-summary">粉量 {{recipe.payload.doseGrams}} g · 过粉水 {{recipe.payload.recipe.grandWater}} ml</view>
+      <view class="recipe-summary"><text wx:if="{{recipe.skeleton}}">骨架 {{recipe.skeleton}} · </text>粉量 {{recipe.payload.doseGrams}} g · 过粉水 {{recipe.payload.recipe.grandWater}} ml</view>
       <view wx:if="{{recipe.mode === 'xbloom'}}" class="sub">研磨 {{recipe.payload.recipe.grinderSize}} 档 · {{recipe.payload.recipe.rpm}} RPM</view>
       <view wx:if="{{detail.dripper}}" class="sub">{{detail.dripper}}</view>
       <view wx:if="{{recipe.payload}}" class="pour-list">

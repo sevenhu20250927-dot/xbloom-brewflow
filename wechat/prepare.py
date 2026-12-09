@@ -26,14 +26,17 @@ text = "\n".join(parts)
 (release_dir / "rulebook.md").write_text(text + "\n")
 words = {n.targets[0].id: ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
          and isinstance(n.targets[0], ast.Name) and n.targets[0].id in
-         {"CLEAN_WORDS", "VETO_SOFT", "VETO_STRONG", "HEAVY_FERMENT_MARK", "WASHED_STRUCTURE_KEEP", "WASHED_PROCESS_ALIASES"}}
+         {"CLEAN_WORDS", "VETO_SOFT", "VETO_STRONG", "HEAVY_FERMENT_MARK", "WASHED_STRUCTURE_KEEP", "WASHED_PROCESS_ALIASES", "SKELETON_SEGMENTS"}}
 words["patterns"] = json.loads((release_dir / "evidence.json").read_text())
 (client / "selection-data.js").write_text("module.exports = " + json.dumps(words, ensure_ascii=False, indent=2) + "\n")
 (client / "brew-knowledge.js").write_text("module.exports = " + json.dumps(text, ensure_ascii=False) + "\n")
 out = HERE / "cloudfunctions/plan/generated"
 out.mkdir(parents=True, exist_ok=True)
-for name in ("protocol.js", "skeleton-selection.js", "selection-data.js", "plan-contract.js", "brew-knowledge.js", "knowledge-edition.js"):
+for name in ("protocol.js", "skeleton-selection.js", "selection-data.js", "plan-contract.js", "plan-payload.js", "cup-feedback.js", "feedback-decision.js", "brew-knowledge.js", "knowledge-edition.js"):
     shutil.copyfile(client / name, out / name)
+coffee = HERE / "cloudfunctions/coffee"
+shutil.copyfile(client / "cup-feedback.js", coffee / "cup-feedback.js")
+shutil.copyfile(client / "local-store.js", coffee / "domain.js")
 # Stale generated files would otherwise be included in the next upload.
 for name in ("planner.json", "plan-schema.js"):
     (out / name).unlink(missing_ok=True)

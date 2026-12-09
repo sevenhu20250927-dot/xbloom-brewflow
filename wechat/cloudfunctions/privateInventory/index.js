@@ -40,13 +40,26 @@ exports.main = async event => {
     const old = (await tx.collection(table).where({_id:key}).limit(1).get()).data[0]
     if (old && old._openid !== OPENID) throw Error('豆卡归属不符')
     if ((old?.revision || 0) !== expected) return {conflict:true}
+    syncAgSource(bean,old?.bean,bean)
     const revision = expected+1
     await doc.set({data:{_openid:OPENID,bean,revision,privateVersion:2}})
     return {revision}
   })
 }
 
-const editable = new Set(['name','roaster','origin','process','variety','roast_date','storage_state','flavor','roast_level','ag_color','ag_estimated','remaining_grams','total_grams','price_total','desktop_details'])
+const editable = new Set(['name','roaster','origin','process','variety','roast_date','storage_state','flavor','roast_level','ag_color','ag_estimated','ag_source','remaining_grams','total_grams','price_total','desktop_details'])
+// Older clients send only the number and estimate flag. Preserve explicit provenance
+// across unrelated edits; refresh it when an older client changes the AG reading.
+function syncAgSource(bean,previous,changed) {
+  if (changed.ag_source !== undefined) {
+    if (!['measured','estimated','missing'].includes(changed.ag_source)) throw Error('AG 来源无效')
+    if (changed.ag_source !== 'missing' && !Number.isFinite(bean.ag_color)) throw Error('请填写 AG 数值')
+    bean.ag_estimated = changed.ag_source !== 'measured'
+  } else if (previous?.ag_source) {
+    if (same(bean.ag_color,previous.ag_color) && same(bean.ag_estimated,previous.ag_estimated)) bean.ag_source = previous.ag_source
+    else bean.ag_source = !Number.isFinite(bean.ag_color) ? 'missing' : bean.ag_estimated === false ? 'measured' : 'estimated'
+  }
+}
 function same(a,b) { return JSON.stringify(a == null ? null : a) === JSON.stringify(b == null ? null : b) }
 async function commit(owner,legacy,change) {
   if (!change || ![change.id,change.op].every(x=>typeof x==='string' && /^[a-zA-Z0-9_-]{1,100}$/.test(x)) ||
@@ -72,6 +85,7 @@ async function commit(owner,legacy,change) {
       if (!create && !same(bean[k],before[k]) && !same(bean[k],v)) return {conflict:true,message:'豆卡已被修改，请核对 '+k}
       bean[k]=v
     }
+    syncAgSource(bean,old?.bean,set)
     if (retire) {
       if (!same(bean.remaining_grams,before.remaining_grams)) return {conflict:true,message:'移除前余量已改变'}
       bean.retired=true

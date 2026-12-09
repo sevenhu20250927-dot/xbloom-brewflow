@@ -1,6 +1,7 @@
 const {test, beforeEach, afterEach} = require('node:test')
 const assert = require('node:assert/strict')
 const ble = require('../miniprogram/lib/ble')
+const store = require('../miniprogram/lib/store')
 
 let definition
 global.Page = value => { definition = value }
@@ -23,6 +24,70 @@ beforeEach(() => {
     removeStorageSync:k=>storage.delete(k)}
 })
 afterEach(() => { delete global.wx })
+
+test('冲煮常亮随开始、切回前台、结束与中止切换，取消开始不点亮',async t=>{
+  const switches = []
+  let confirmed = true
+  wx.setKeepScreenOn = ({keepScreenOn})=>switches.push(keepScreenOn)
+  wx.showModal = ({success})=>success({confirm:confirmed})
+  t.mock.method(store,'beginBrew',async p=>({id:'sim-cup',mode:p.mode}))
+  t.mock.method(store,'finishBrew',async ()=>{})
+  for (const name of ['load','start','cancel']) t.mock.method(ble,name,async ()=>{})
+  function ready(modeIndex) {
+    const cup = page(studio,{phase:'prepare',connected:true,modeIndex,orderId:'sim-order',beanId:'sim-bean'})
+    cup.recipe = {id:'sim-recipe',payload:{doseGrams:15}}
+    return cup
+  }
+  const manual = ready(2)
+  manual.onShow()
+  confirmed = false
+  await manual.startCup()
+  assert.deepEqual(switches,[])
+  confirmed = true
+  await manual.startCup()
+  manual.onHide()
+  manual.onShow()
+  manual.onShow()
+  await manual.finish('completed','模拟手冲完成',false,15)
+  manual.onUnload()
+  assert.deepEqual(switches,[true,false,true,false])
+
+  switches.length=0
+  const machine=ready(0)
+  await machine.startCup()
+  await machine.stopMachine()
+  assert.deepEqual(switches,[true,false])
+  assert.equal(machine.data.result,'needs_review')
+
+  switches.length=0
+  const finished=ready(0)
+  await finished.startCup()
+  finished.onBle({status:'ended',reason:'program_end'})
+  assert.deepEqual(switches,[true,false])
+  assert.equal(finished.data.phase,'result')
+
+  switches.length=0
+  const unattended=ready(1)
+  await unattended.startCup()
+  unattended.onUnload()
+  assert.deepEqual(switches,[true,false])
+})
+
+test('微信拒绝常亮时，仍可完成并保存当杯',async t=>{
+  const toasts=[]
+  wx.setKeepScreenOn = ({fail})=>fail()
+  wx.showToast = ({title})=>toasts.push(title)
+  wx.showModal = ({success})=>success({confirm:true})
+  t.mock.method(store,'beginBrew',async ()=>({id:'sim',mode:'manual'}))
+  t.mock.method(store,'finishBrew',async ()=>{})
+  const cup=page(studio,{phase:'prepare',modeIndex:2,orderId:'sim',beanId:'sim'})
+  cup.recipe={id:'sim',payload:{doseGrams:15}}
+  await cup.startCup()
+  assert.equal(cup.data.phase,'running')
+  assert.deepEqual(toasts,['未能开启屏幕常亮'])
+  await cup.finish('completed','模拟完成',false,15)
+  assert.equal(cup.data.result,'completed')
+})
 
 test('manual selection saves after handshake; a new preparation connects once and never starts water or grinding', async t => {
   const connect = t.mock.method(ble,'connect',async () => ({waterOk:true}))

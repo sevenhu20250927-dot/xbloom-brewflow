@@ -1,5 +1,6 @@
 // The cloud function includes an identical copy of this domain module since
 // DevTools uploads the mini program and each function as separate packages.
+const {validateFeedback} = require('./cup-feedback')
 const tables = ['beans', 'orders', 'recipes', 'brews', 'feedback', 'experiences', 'preferences']
 const defaultName = 'xbloomUser'
 
@@ -45,7 +46,7 @@ function fields(src, keys) {
 }
 function publicBean(bean) {
   return fields(bean, ['id','name','roaster','origin','process','flavor','roast_date','ag_color',
-    'ag_estimated','remaining_grams','variety','roast_level','storage_state','created_at','updated_at'])
+    'ag_estimated','ag_source','remaining_grams','variety','roast_level','storage_state','created_at','updated_at'])
 }
 async function state(db, viewer) {
   const all = await Promise.all(tables.map(key => db.all(key)))
@@ -119,9 +120,21 @@ async function apply(db, action, p, viewer) {
     const remaining = number(a.remaining_grams, '剩余克数', total == null ? 1000000 : total)
     const agProvided = a.ag_color != null && a.ag_color !== ''
     const ag = agProvided ? number(a.ag_color, 'AG 色值', 150) : 90
-    const estimated = !agProvided || a.ag_estimated !== false
+    const receivedSource = p.ag_source !== undefined
+    if (receivedSource) {
+      check(['measured','estimated','missing'].includes(p.ag_source),'AG 来源无效')
+      check(p.ag_source === 'missing' || agProvided,'请填写确认的 AG 色值')
+    }
+    const sameValue = prev && Number(prev.ag_color) === ag && agProvided
+    const keepSource = sameValue && (p.ag_estimated === undefined || p.ag_estimated === prev.ag_estimated)
+    let source = p.ag_source
+    if (!receivedSource) {
+      if (!agProvided) source = 'missing'
+      else if (keepSource && prev.ag_source) source = prev.ag_source
+      else source = a.ag_estimated === false ? 'measured' : 'estimated'
+    }
     const bean = {...(prev || {}), id: prev ? prev.id : externalId || db.newId(), name, total_grams: total, remaining_grams: remaining,
-      ag_color: ag, ag_estimated: estimated, created_at: prev ? prev.created_at : now, updated_at: now}
+      ag_color: source === 'missing' ? 90 : ag, ag_estimated: source !== 'measured', ag_source:source, created_at: prev ? prev.created_at : now, updated_at: now}
     for (const k of ['roaster','origin','process','flavor','roast_date','variety','roast_level','storage_state']) bean[k] = text(a[k], 1200)
     if (a.price_total != null && a.price_total !== '') bean.price_total = number(a.price_total, '总价')
     return db.put('beans',bean)
@@ -187,13 +200,18 @@ async function apply(db, action, p, viewer) {
     const parent = p.parent_id ? await required(db, 'recipes', p.parent_id) : null
     check(!parent || parent.bean_id === bean.id && parent.mode === use,'母配方与本杯不符')
     const rid = p.request_id ? requestKey(p) : db.newId()
+    const skeleton = text(p.skeleton,8)
+    if (skeleton) check(['①','②','③','④','⑤','⑥','⑦'].includes(skeleton),'冲煮骨架编号无效')
+    const reason = text(p.reason_code,160)
     const existing = await db.get('recipes',rid)
     if (existing) {
       check(existing.bean_id === bean.id && existing.mode === use && existing.title === title &&
-        JSON.stringify(existing.payload) === JSON.stringify(p.payload),'请求编号已用于其他配方')
+        JSON.stringify(existing.payload) === JSON.stringify(p.payload) &&
+        (p.skeleton === undefined || (existing.skeleton || '') === skeleton) &&
+        (p.reason_code === undefined || (existing.reason_code || '') === reason),'请求编号已用于其他配方')
       return existing
     }
-    return db.put('recipes', {id:rid, bean_id:bean.id, mode:use, title, payload:p.payload,
+    return db.put('recipes', {...(skeleton ? {skeleton} : {}),...(reason ? {reason_code:reason} : {}),id:rid, bean_id:bean.id, mode:use, title, payload:p.payload,
       rationale:p.rationale || [], risks:p.risks || [], evidence:p.evidence || [], goal:text(p.goal,4000),
       source:text(typeof p.source === 'string' ? p.source : (p.provider || ''),320),
       provenance:text(p.provenance,1600), parent_id:parent ? parent.id : null, created_at:now})
@@ -259,26 +277,42 @@ async function apply(db, action, p, viewer) {
     check(b.status === 'completed' || b.status === 'needs_review','本杯尚未出杯或制作失败')
     const fk = b.id+'-p'+owner
     const old = await db.get('feedback',fk)
-    const score = p.score == null || p.score === '' ? null : number(p.score,'评分',10)
-    const words = text(p.text,4000), next = text(p.next_idea,2000)
-    check(words || next || score !== null,'请先填写品饮感受、评分或下次想法')
-    return db.put('feedback',{id:fk, brew_id:b.id, bean_id:b.bean_id, person_id:owner, score,text:words,next_idea:next,
-      revision:old ? old.revision+1 : 1, created_at:old ? old.created_at : now,updated_at:now})
+    if (!p.verdict && !p.concentration && ('score' in p || 'text' in p || 'next_idea' in p)) {
+      throw Error('品饮表已升级，请更新小程序后再保存。旧记录仍可查看。')
+    }
+    const feedback = validateFeedback(p)
+    const revision = old?.revision || 0
+    if (old?.verdict && JSON.stringify(validateFeedback(old)) === JSON.stringify(feedback)) return old
+    check(p.expected_revision === revision,'这条品饮已变更，请重新读取后保存')
+    // Legacy notes stay verbatim even when the person adds a structured assessment.
+    const legacy = fields(old || {},['score','text','next_idea'])
+    return db.put('feedback',{...legacy,...feedback,id:fk,brew_id:b.id,bean_id:b.bean_id,person_id:owner,
+      revision:revision+1,created_at:old?.created_at || now,updated_at:now})
   }
   if (action === 'createProfile' || action === 'savePreference') {
     const creating = action === 'createProfile'
     if (creating) operator(viewer)
     const owner = creating ? 'u-'+requestKey(p) : await person(db,viewer,p.person_id)
     const prev = await db.get('preferences',String(owner))
-    const note = text(p.preference_text,2000)
     const name = p.name === undefined ? prev?.name : text(p.name,40)
     if (creating || p.name !== undefined) check(name,'请填写昵称')
+    if (p.preference_text !== undefined) {
+      check(text(p.preference_text,2000) === (prev?.preference_text || '').trim(),
+        '旧口味文字已只读，请更新小程序后设置过粉比和旁通')
+    }
+    const ratio = p.target_ratio
+    const bypass = p.bypass_ml
+    if (ratio !== undefined) check([14,15,16,17].includes(ratio),'过粉比只能选择 1:14 到 1:17')
+    if (bypass !== undefined) check([0,10].includes(bypass),'个人旁通请选择关闭或 10 ml')
     if (creating && prev) {
-      check(!prev.archived && prev.name === name && prev.preference_text === note,'该创建请求已经使用')
+      check(!prev.archived && prev.name === name && (ratio===undefined || prev.target_ratio===ratio) &&
+        (bypass===undefined || prev.bypass_ml===bypass),'该创建请求已经使用')
       return prev
     }
-    const profile = {id:String(owner),person_id:owner,preference_text:note,updated_at:now}
+    const profile = {...prev,id:String(owner),person_id:owner,updated_at:now}
     if (name) profile.name = name
+    if (ratio !== undefined) profile.target_ratio = ratio
+    if (bypass !== undefined) profile.bypass_ml = bypass
     return db.put('preferences',profile)
   }
   if (action === 'removeProfile') {

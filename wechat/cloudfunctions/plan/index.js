@@ -107,13 +107,15 @@ async function recommendationInput(personId) {
     jobs.doc('preferences-'+personId).get()
   ])
   if (pref.data?.archived || (typeof personId === 'string' && !pref.data)) throw Error('当前用户档案不可用')
+  const {reviewFields,personalPreference}=require('./generated/plan-contract')
+  const preference=personalPreference(pref.data,personId)
   return {
     task:'recommendation',person_id:personId,
     candidates:beans.filter(b => b.remaining_grams >= 8).map(b => pick(b,[
-      'id','name','roaster','origin','process','flavor','variety','roast_level','ag_color','ag_estimated','remaining_grams'
+      'id','name','roaster','origin','process','flavor','variety','roast_level','ag_color','ag_estimated','ag_source','remaining_grams'
     ])),
-    feedback:reviews.map(f => pick(f,['brew_id','bean_id','score','text','next_idea','created_at','updated_at'])),
-    preference:pref.data ? pref.data.preference_text : ''
+    feedback:reviews.map(f => pick(f,reviewFields)),
+    preference:Object.keys(preference).length ? preference : null
   }
 }
 
@@ -122,12 +124,13 @@ exports.main = async event => {
   const owner = !identity ? null : identity === process.env.COFFEE_OPERATOR_OPENID ? 1 :
     identity === process.env.COFFEE_GUEST_OPENID ? 2 : null
   if (!owner) return {ok:false,message:'当前微信用户尚未获准访问此工作室'}
-  const submit = event.action === 'submit'
+  const v2 = event.action==='v2/submit' || event.action==='v2/status'
+  const submit = event.action === 'submit' || event.action === 'v2/submit'
   const id = submit ? event.request_id : event.id
-  if ((!submit && event.action !== 'status') || typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(id)) {
+  if ((!submit && event.action !== 'status' && event.action !== 'v2/status') || typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(id)) {
     return {ok:false,message:'拟方请求或编号无效'}
   }
-  const key = 'plan-'+owner+'-'+id
+  const key = (v2 ? 'plan-v2-' : 'plan-')+owner+'-'+id
   const ref = jobs.doc(key)
   try {
     if (!submit) {

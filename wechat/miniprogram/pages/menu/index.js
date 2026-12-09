@@ -67,7 +67,7 @@ Page({
     const state = this.snapshot, person = this.data.people[this.data.personIndex]
     if (!state || !person) { this.setData({personName:'',preference:'',cards:[],orders:[]}); return }
     const orders = ordersFor(state,person.id)
-    const pending = orders.filter(o => ['ordered','brewing','needs_review'].includes(o.status) && o.mode === 'xbloom')
+    const pending = orders.filter(o => ['ordered','brewing','needs_review'].includes(o.status) && ['xbloom','grind_own'].includes(o.mode))
     const query = this.data.query.trim().toLowerCase()
     const recs = this.recs[person.id] || []
     const byId = new Map(recs.map(r => [String(r.bean_id),r]))
@@ -109,7 +109,8 @@ Page({
     const profile = state.preferences.find(p => same(p.person_id,person.id))
     const waiting = orders.filter(o => o.status === 'ordered')
     this.setData({ cards,orders:waiting,activeOrders:waiting.length,filters,selected,filtered:Object.keys(selected).length>0 || this.data.ageIndex>0,personName:person.name,hasAI:!!this.recs[person.id],
-      preference:profile?.preference_text || '' })
+      preference:profile?.preference_text || '', targetRatio:profile?.target_ratio || 16,
+      ratioConfirmed:profile?.target_ratio != null, bypassMl:profile?.bypass_ml || 0 })
   },
   choosePerson(e) {
     if (this.data.busy) return
@@ -201,25 +202,28 @@ Page({
   editProfile(e) {
     const adding = e.currentTarget.dataset.mode === 'add'
     this.createKey = adding ? store.requestId() : null
+    this.editPersonId = adding ? null : this.data.people[this.data.personIndex].id
+    this.preferenceChanges = {}
     this.setData({editingPreference:true,adding,editName:adding ? '' : this.data.personName,
-      editTaste:adding ? '' : this.data.preference,notice:'',error:''})
+      editRatio:adding ? 16 : this.data.targetRatio,editBypass:!adding && this.data.bypassMl === 10,notice:'',error:''})
   },
   closeProfile() { this.setData({editingPreference:false}) },
-  typeName(e) { this.setData({editName:e.detail.value}) },
-  typePref(e) { this.setData({editTaste:e.detail.value}) },
+  typeName(e) { this.preferenceChanges.name=e.detail.value.trim(); this.setData({editName:e.detail.value}) },
+  chooseRatio(e) { this.preferenceChanges.target_ratio=Number(e.detail.value); this.setData({editRatio:Number(e.detail.value)}) },
+  chooseBypass(e) { this.preferenceChanges.bypass_ml=e.detail.value ? 10 : 0; this.setData({editBypass:e.detail.value}) },
   async savePref() {
     if (this.data.busy) return
     const name = this.data.editName.trim()
     if (!name) { this.setData({error:'请填写昵称'}); return }
+    if (!this.data.adding && !Object.keys(this.preferenceChanges).length) { this.closeProfile(); return }
     this.setData({busy:'保存用户',error:'',notice:''})
     try {
-      const fields = {name,preference_text:this.data.editTaste}
       const saved = this.data.adding
-        ? await store.createProfile({...fields,request_id:this.createKey})
-        : await store.savePreference({...fields,person_id:this.data.people[this.data.personIndex].id})
+        ? await store.createProfile({...this.preferenceChanges,name,request_id:this.createKey})
+        : await store.savePreference({...this.preferenceChanges,person_id:this.editPersonId})
       wx.setStorageSync(this.selectionKey,saved.person_id)
       delete this.recs[saved.person_id]
-      this.setData({editingPreference:false,notice:'已保存「'+name+'」的用户资料'})
+      this.setData({editingPreference:false,notice:'已保存用户资料'})
       await this.reload()
     } catch (err) { this.setData({error:err.message || String(err)}) }
     finally { this.setData({busy:''}) }
