@@ -48,7 +48,9 @@ exports.main = async (event) => {
   try {
     const viewer = viewerFor(cloud.getWXContext().OPENID)
     const v2Writes = ['savePreference','createProfile','saveFeedback','saveRecipe','saveBean','importBean']
-    const action = v2Writes.some(name => 'v2/'+name === event.action) ? event.action.slice(3) : event.action
+    const profileWrite=['v2-pref/savePreference','v2-pref/createProfile'].includes(event.action)
+    const action = profileWrite ? event.action.slice('v2-pref/'.length) :
+      v2Writes.some(name => 'v2/'+name === event.action) ? event.action.slice(3) : event.action
     if (action === 'state') return {ok:true,data:await domain.state(adapter(database),viewer)}
     const p = event.data || {}
     const db = adapter(database)

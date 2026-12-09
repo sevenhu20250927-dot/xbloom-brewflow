@@ -69,7 +69,7 @@ test('口味页显示默认值，保存只传明确确认的比例、旁通与�
   p.editProfile(tap())
   assert.equal(p.data.editRatio,16)
   p.chooseRatio({detail:{value:15}})
-  p.chooseBypass({detail:{value:true}})
+  p.chooseBypass({detail:{value:'2'}})
   await p.savePref()
   assert.deepEqual(save.mock.calls[0].arguments[0],{person_id:1,target_ratio:15,bypass_ml:10})
   p.editProfile(tap())
@@ -92,6 +92,82 @@ test('新端连着旧共享云端时保留原口味，提醒升级',async t=>{
   await assert.rejects(store.savePreference({person_id:1,target_ratio:16,bypass_ml:0}),/需要更新 coffee 云函数/)
   assert.equal(writes,0)
 })
+test('口味表单可从旧固定量切换到百分比，分别保存或清除提示词',async t=>{
+  const p=page(menu,{people:[{id:1}],personIndex:0,personName:'甲',targetRatio:15,bypassMl:10,recipePrompt:'原提示'})
+  p.recs={}; p.selectionKey='fixture'
+  global.wx={setStorageSync(){}}
+  t.after(()=>{delete global.wx})
+  t.mock.method(p,'reload',async()=>{})
+  const save=t.mock.method(store,'savePreference',async data=>data)
+  p.editProfile(tap())
+  assert.equal(p.data.editBypassMode,2)
+  assert.equal(p.data.editBypassValue,10)
+  p.chooseBypass({detail:{value:'1'}})
+  assert.match(p.data.bypassHint,/225 ml \+ 旁通 25 ml，共 250 ml/)
+  p.typeBypass({detail:{value:''}})
+  await p.savePref()
+  assert.equal(save.mock.callCount(),0)
+  p.typeBypass({detail:{value:'7.5'}})
+  p.typePrompt({detail:{value:'保留白茶香'}})
+  await p.savePref()
+  assert.deepEqual(save.mock.calls[0].arguments[0],{person_id:1,bypass_percent:7.5,recipe_prompt:'保留白茶香'})
+  p.editProfile(tap())
+  p.typePrompt({detail:{value:''}})
+  await p.savePref()
+  assert.deepEqual(save.mock.calls[1].arguments[0],{person_id:1,recipe_prompt:''})
+})
+
+test('切换两位品饮人编辑各自提示词，实际拟方、修方与清空分别生效',async t=>{
+  const {plan}=require('../miniprogram/lib/planning')
+  const domain=require('../miniprogram/lib/local-store')
+  const personal=require('../miniprogram/lib/personal-deepseek')
+  const {baseline}=require('../miniprogram/lib/knowledge-edition')
+  const bean={id:'sim',name:'虚构豆',remaining_grams:60}
+  const people=[{id:1,name:'甲'},{id:2,name:'乙'}]
+  const viewer={role:'operator',person_id:1,account:'offline-user'}
+  const profiles=new Map()
+  const db={get:(_,id)=>profiles.get(id),put:(_,row)=>{profiles.set(row.id,row);return row}}
+  const snapshot=()=>({beans:[bean],viewer,people,preferences:[...profiles.values()],orders:[],recipes:[],brews:[],feedback:[],experiences:[]})
+  const storage=new Map()
+  global.wx={setStorageSync:(k,v)=>storage.set(k,v),getStorageSync:k=>storage.get(k)}
+  t.after(()=>{delete global.wx})
+  t.mock.method(store,'state',async()=>snapshot())
+  t.mock.method(store,'savePreference',fields=>domain.apply(db,'savePreference',fields,viewer))
+  t.mock.method(personal,'configured',()=>true)
+  t.mock.method(require('../miniprogram/lib/published-knowledge'),'forPlanning',async()=>baseline)
+  let sent=''
+  t.mock.method(personal,'complete',async messages=>{
+    sent=messages[0].content
+    return {content:sent.split('\n输出 JSON，字段示例：')[1],model:'离线模拟'}
+  })
+  const p=page(menu,{})
+  p.recs={}
+  await p.reload()
+  assert.equal(p.data.error,'')
+  async function edit(text) {
+    p.editProfile(tap())
+    p.typePrompt({detail:{value:text}})
+    await p.savePref()
+  }
+  await edit('甲想保留白茶香')
+  p.choosePerson({detail:{value:'1'}})
+  assert.equal(p.data.recipePrompt,'')
+  await edit('乙喜欢圆润甜感')
+  const options={bean,mode:'xbloom',dose:15,goal:'',useAI:true}
+  const draft=await plan({...options,person_id:2,state:snapshot()})
+  assert.match(sent,/乙喜欢圆润甜感/);assert.doesNotMatch(sent,/甲想保留白茶香/)
+  await plan({...options,person_id:2,state:snapshot(),currentDraft:draft,note:'保持'})
+  assert.match(sent,/乙喜欢圆润甜感/);assert.doesNotMatch(sent,/甲想保留白茶香/)
+  p.choosePerson({detail:{value:'0'}})
+  p.editProfile(tap())
+  assert.equal(p.data.editPrompt,'甲想保留白茶香')
+  await plan({...options,person_id:1,state:snapshot()})
+  assert.match(sent,/甲想保留白茶香/);assert.doesNotMatch(sent,/乙喜欢圆润甜感/)
+  await edit('')
+  await plan({...options,person_id:1,state:snapshot()})
+  assert.doesNotMatch(sent,/甲想保留白茶香|乙喜欢圆润甜感|personal_recipe_prompt/)
+  assert.equal(profiles.get('2').recipe_prompt,'乙喜欢圆润甜感')
+})
 
 test('旧档只改昵称不确认口味，两台设备先后保存不同字段均保留',async t=>{
   const domain=require('../miniprogram/lib/local-store')
@@ -110,7 +186,7 @@ test('旧档只改昵称不确认口味，两台设备先后保存不同字段�
   rename.typeName({detail:{value:'第一次改名'}}); await rename.savePref()
   assert.equal(profile.target_ratio,undefined); assert.equal(profile.bypass_ml,undefined)
   const phone=open(), other=open()
-  phone.chooseRatio({detail:{value:15}}); phone.chooseBypass({detail:{value:true}})
+  phone.chooseRatio({detail:{value:15}}); phone.chooseBypass({detail:{value:'2'}})
   other.typeName({detail:{value:'第二次改名'}})
   await phone.savePref(); await other.savePref()
   assert.deepEqual([profile.name,profile.target_ratio,profile.bypass_ml,profile.preference_text],['第二次改名',15,10,'旧口味原话'])

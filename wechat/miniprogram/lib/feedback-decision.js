@@ -153,7 +153,7 @@ function summary(cups) {
   return {cups:eligible.length,verdicts,defects,positives}
 }
 
-function feedbackDecision({cups = [],bean,mode,person_id,targetRatio,bypassMl,goal = ''}) {
+function feedbackDecision({cups = [],bean,mode,person_id,targetRatio,bypassMl = 0,goal = ''}) {
   const sameId = (a,b) => a != null && b != null && String(a) === String(b)
   const seen = new Set()
   const relevant = cups.filter(({brew:b,recipe:r,feedback:f})=>{
@@ -170,12 +170,12 @@ function feedbackDecision({cups = [],bean,mode,person_id,targetRatio,bypassMl,go
   const {fixed,aged} = structure(bean,goal)
   const baseRatio = baselineRatio(cup?.recipe)
   const entryRatio = Number.isInteger(targetRatio) && targetRatio >= 14 && targetRatio <= 17 ? targetRatio : 16
-  const baseBypass = cup?.recipe?.payload ? cup.recipe.payload.bypassMl || 0 : bypassMl === 10 ? 10 : 0
+  const baseBypass = cup?.recipe?.payload ? cup.recipe.payload.bypassMl || 0 : bypassMl
   const iced = fixed === '⑥'
   const changingServe = Boolean(cup && ((iced && current !== '⑥') || (!iced && current === '⑥')))
   const result = {action:'new', reason_code:'first_cup', source_brew_id:cup?.brew.id || null,
     skeleton:cup?.recipe?.payload ? current : fixed,axis:null, target_ratio:aged ? 13 : iced && (current !== '⑥' || !baseRatio) ? 10 : (changingServe ? entryRatio : baseRatio || entryRatio),
-    bypass_ml:aged ? 40 : iced ? 0 : changingServe ? (bypassMl === 10 ? 10 : 0) : baseBypass, avoid_skeletons:[], summary:summary(relevant)}
+    bypass_ml:aged ? 40 : iced ? 0 : changingServe ? bypassMl : baseBypass, avoid_skeletons:[], summary:summary(relevant)}
   const done = (action,reason_code,extra) => ({...result,action,reason_code,...extra})
   if (!cup) return result
   if (cup.brew.status === 'needs_review') return done('stop','completion_unconfirmed',{userMessage:'请先到冲煮记录里点「核对本杯结果」，确认上一杯的实际情况后再拟方。'})

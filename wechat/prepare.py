@@ -32,10 +32,11 @@ words["patterns"] = json.loads((release_dir / "evidence.json").read_text())
 (client / "brew-knowledge.js").write_text("module.exports = " + json.dumps(text, ensure_ascii=False) + "\n")
 out = HERE / "cloudfunctions/plan/generated"
 out.mkdir(parents=True, exist_ok=True)
-for name in ("protocol.js", "skeleton-selection.js", "selection-data.js", "plan-contract.js", "plan-payload.js", "cup-feedback.js", "feedback-decision.js", "brew-knowledge.js", "knowledge-edition.js"):
+for name in ("protocol.js", "skeleton-selection.js", "selection-data.js", "plan-contract.js", "plan-payload.js", "bypass-preference.js", "cup-feedback.js", "feedback-decision.js", "brew-knowledge.js", "knowledge-edition.js"):
     shutil.copyfile(client / name, out / name)
 coffee = HERE / "cloudfunctions/coffee"
 shutil.copyfile(client / "cup-feedback.js", coffee / "cup-feedback.js")
+shutil.copyfile(client / "bypass-preference.js", coffee / "bypass-preference.js")
 shutil.copyfile(client / "local-store.js", coffee / "domain.js")
 # Stale generated files would otherwise be included in the next upload.
 for name in ("planner.json", "plan-schema.js"):

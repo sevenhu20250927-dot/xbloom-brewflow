@@ -124,13 +124,13 @@ exports.main = async event => {
   const owner = !identity ? null : identity === process.env.COFFEE_OPERATOR_OPENID ? 1 :
     identity === process.env.COFFEE_GUEST_OPENID ? 2 : null
   if (!owner) return {ok:false,message:'当前微信用户尚未获准访问此工作室'}
-  const v2 = event.action==='v2/submit' || event.action==='v2/status'
-  const submit = event.action === 'submit' || event.action === 'v2/submit'
+  const versioned=/^(v2|v2-pref)\/(submit|status)$/.exec(event.action)
+  const submit = event.action === 'submit' || versioned?.[2]==='submit'
   const id = submit ? event.request_id : event.id
-  if ((!submit && event.action !== 'status' && event.action !== 'v2/status') || typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(id)) {
+  if ((!submit && event.action !== 'status' && !versioned) || typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(id)) {
     return {ok:false,message:'拟方请求或编号无效'}
   }
-  const key = (v2 ? 'plan-v2-' : 'plan-')+owner+'-'+id
+  const key = 'plan-'+(versioned ? versioned[1]+'-' : '')+owner+'-'+id
   const ref = jobs.doc(key)
   try {
     if (!submit) {

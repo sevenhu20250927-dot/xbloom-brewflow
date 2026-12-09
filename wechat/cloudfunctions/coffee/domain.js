@@ -1,6 +1,7 @@
 // The cloud function includes an identical copy of this domain module since
 // DevTools uploads the mini program and each function as separate packages.
 const {validateFeedback} = require('./cup-feedback')
+const {bypassSetting} = require('./bypass-preference')
 const tables = ['beans', 'orders', 'recipes', 'brews', 'feedback', 'experiences', 'preferences']
 const defaultName = 'xbloomUser'
 
@@ -301,18 +302,25 @@ async function apply(db, action, p, viewer) {
         '旧口味文字已只读，请更新小程序后设置过粉比和旁通')
     }
     const ratio = p.target_ratio
-    const bypass = p.bypass_ml
+    const bypass = bypassSetting(p)
+    const changesBypass = Object.keys(bypass).length > 0
+    const prompt = p.recipe_prompt === undefined ? undefined : text(p.recipe_prompt,500)
     if (ratio !== undefined) check([14,15,16,17].includes(ratio),'过粉比只能选择 1:14 到 1:17')
-    if (bypass !== undefined) check([0,10].includes(bypass),'个人旁通请选择关闭或 10 ml')
     if (creating && prev) {
       check(!prev.archived && prev.name === name && (ratio===undefined || prev.target_ratio===ratio) &&
-        (bypass===undefined || prev.bypass_ml===bypass),'该创建请求已经使用')
+        Object.entries(bypass).every(([key,value])=>prev[key]===value) &&
+        (prompt===undefined || (prev.recipe_prompt || '')===prompt),'该创建请求已经使用')
       return prev
     }
     const profile = {...prev,id:String(owner),person_id:owner,updated_at:now}
     if (name) profile.name = name
     if (ratio !== undefined) profile.target_ratio = ratio
-    if (bypass !== undefined) profile.bypass_ml = bypass
+    if (changesBypass) {
+      delete profile.bypass_ml
+      delete profile.bypass_percent
+      Object.assign(profile,bypass)
+    }
+    if (prompt !== undefined) profile.recipe_prompt = prompt
     return db.put('preferences',profile)
   }
   if (action === 'removeProfile') {

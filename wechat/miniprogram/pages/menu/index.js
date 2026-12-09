@@ -3,10 +3,25 @@ const { recommend } = require('../../lib/planning')
 const config = require('../../config')
 const {ordersFor,statusLabels,menuSelection} = require('../../lib/menu-orders')
 const {roastAgeDays} = require('../../lib/plan-contract')
+const {bypassSetting,bypassVolume} = require('../../lib/bypass-preference')
 
 const same = (a,b) => a != null && b != null && String(a) === String(b)
 const get = (rows,id) => rows.find(row => same(row.id,id))
 const facets = {region:'产区',roaster:'烘焙商',process:'处理法'}
+const bypassModes = ['关闭','按总注水量比例','固定毫升']
+function readBypass(mode,raw) {
+  if (!mode) return {bypass_ml:0}
+  if (String(raw).trim()==='' || Number(raw)<=0) throw Error('请填写大于零的旁通量，或选择关闭。')
+  return bypassSetting(mode===1 ? {bypass_percent:Number(raw)} : {bypass_ml:Number(raw)})
+}
+function bypassPreview(mode,raw,ratio) {
+  if (!mode || String(raw).trim()==='') return ''
+  const water=15*ratio
+  try {
+    const ml=bypassVolume(readBypass(mode,raw),water)
+    return '以 15 g 豆为例，过粉 '+water+' ml + 旁通 '+ml+' ml，共 '+(water+ml)+' ml。'
+  } catch (err) { return err.message }
+}
 const ageOptions = [
   {label:'不限'}, {label:'大于 15 天',days:15}, {label:'大于 30 天',days:30},
   {label:'陈豆（大于 60 天）',days:60}, {label:'豆龄未知',unknown:true},
@@ -33,7 +48,7 @@ function today(beans) {
 Page({
   data:{ loading:true,busy:'',error:'',notice:'',scope:'daily',query:'',cards:[],orders:[],
     isOperator:false,personIndex:0,people:[],personName:'',preference:'',editingPreference:false,
-    hasAI:false,activeOrders:0,day:'',version:config.version,selected:{},filters:[],filtered:false,ageOptions,ageIndex:0 },
+    hasAI:false,activeOrders:0,day:'',version:config.version,selected:{},filters:[],filtered:false,ageOptions,ageIndex:0,bypassModes },
   onLoad(options = {}) {
     this.recs = {}
     const info = wx.getAccountInfoSync?.().miniProgram
@@ -110,7 +125,8 @@ Page({
     const waiting = orders.filter(o => o.status === 'ordered')
     this.setData({ cards,orders:waiting,activeOrders:waiting.length,filters,selected,filtered:Object.keys(selected).length>0 || this.data.ageIndex>0,personName:person.name,hasAI:!!this.recs[person.id],
       preference:profile?.preference_text || '', targetRatio:profile?.target_ratio || 16,
-      ratioConfirmed:profile?.target_ratio != null, bypassMl:profile?.bypass_ml || 0 })
+      ratioConfirmed:profile?.target_ratio != null, bypassMl:profile?.bypass_ml || 0,
+      bypassPercent:profile?.bypass_percent || 0,recipePrompt:profile?.recipe_prompt || '' })
   },
   choosePerson(e) {
     if (this.data.busy) return
@@ -204,17 +220,50 @@ Page({
     this.createKey = adding ? store.requestId() : null
     this.editPersonId = adding ? null : this.data.people[this.data.personIndex].id
     this.preferenceChanges = {}
+    this.bypassEdited=false
+    const mode=adding ? 0 : this.data.bypassPercent ? 1 : this.data.bypassMl ? 2 : 0
+    const value=mode===1 ? this.data.bypassPercent : mode===2 ? this.data.bypassMl : ''
+    const ratio=adding ? 16 : this.data.targetRatio
     this.setData({editingPreference:true,adding,editName:adding ? '' : this.data.personName,
-      editRatio:adding ? 16 : this.data.targetRatio,editBypass:!adding && this.data.bypassMl === 10,notice:'',error:''})
+      editRatio:ratio,editBypassMode:mode,editBypassValue:value,bypassHint:bypassPreview(mode,value,ratio),
+      editPrompt:adding ? '' : this.data.recipePrompt || '',notice:'',error:''})
   },
   closeProfile() { this.setData({editingPreference:false}) },
   typeName(e) { this.preferenceChanges.name=e.detail.value.trim(); this.setData({editName:e.detail.value}) },
-  chooseRatio(e) { this.preferenceChanges.target_ratio=Number(e.detail.value); this.setData({editRatio:Number(e.detail.value)}) },
-  chooseBypass(e) { this.preferenceChanges.bypass_ml=e.detail.value ? 10 : 0; this.setData({editBypass:e.detail.value}) },
+  chooseRatio(e) {
+    const ratio=Number(e.detail.value)
+    this.preferenceChanges.target_ratio=ratio
+    this.setData({editRatio:ratio,bypassHint:bypassPreview(this.data.editBypassMode,this.data.editBypassValue,ratio)})
+  },
+  chooseBypass(e) {
+    const mode=Number(e.detail.value)
+    if (mode===this.data.editBypassMode) return
+    const saved=mode===1 ? this.data.bypassPercent : this.data.bypassMl
+    const value=mode ? (!this.data.adding && saved) || 10 : ''
+    this.bypassEdited=true
+    this.setData({editBypassMode:mode,editBypassValue:value,bypassHint:bypassPreview(mode,value,this.data.editRatio)})
+  },
+  typeBypass(e) {
+    this.bypassEdited=true
+    const value=e.detail.value
+    this.setData({editBypassValue:value,bypassHint:bypassPreview(this.data.editBypassMode,value,this.data.editRatio)})
+  },
+  typePrompt(e) {
+    this.preferenceChanges.recipe_prompt=e.detail.value.trim()
+    this.setData({editPrompt:e.detail.value})
+  },
   async savePref() {
     if (this.data.busy) return
     const name = this.data.editName.trim()
     if (!name) { this.setData({error:'请填写昵称'}); return }
+    if (this.bypassEdited) {
+      try {
+        const bypass=readBypass(this.data.editBypassMode,this.data.editBypassValue)
+        delete this.preferenceChanges.bypass_percent
+        delete this.preferenceChanges.bypass_ml
+        Object.assign(this.preferenceChanges,bypass)
+      } catch (err) { this.setData({error:err.message}); return }
+    }
     if (!this.data.adding && !Object.keys(this.preferenceChanges).length) { this.closeProfile(); return }
     this.setData({busy:'保存用户',error:'',notice:''})
     try {

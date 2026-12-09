@@ -3,6 +3,7 @@ const {frames} = require('./protocol')
 
 const personal = require('./personal-deepseek')
 const contract = require('./plan-contract')
+const {bypassVolume} = require('./bypass-preference')
 const beanFields = ['id','name','roaster','origin','process','flavor','roast_date','variety','roast_level','ag_color','ag_estimated','ag_source','storage_state']
 async function personalResult(input) {
   const edition = input.task === 'recommendation' ? undefined : await require('./published-knowledge').forPlanning()
@@ -28,13 +29,15 @@ async function deepseek(input) {
   let submitted
   let reached = false
   // A client timeout may occur while the already-claimed inference is still running.
-  call({action:'v2/submit',request_id:id,input}).then(reply=>{ submitted = reply },()=>{})
+  const pref=input.preference || {}
+  const version=pref.recipe_prompt || pref.bypass_percent!=null || (pref.bypass_ml && pref.bypass_ml!==10) ? 'v2-pref' : 'v2'
+  call({action:version+'/submit',request_id:id,input}).then(reply=>{ submitted = reply },()=>{})
   const start = Date.now()
   while (Date.now() - start < 325000) {
     await sleep(1800)
     let reply = submitted
     if (!reply) {
-      try { reply = await call({action:'v2/status',id}) } catch (_) { /* resume on the same ID */ }
+      try { reply = await call({action:version+'/status',id}) } catch (_) { /* resume on the same ID */ }
     }
     if (reply && reply.ok) {
       const job = reply.data
@@ -62,7 +65,7 @@ function rule(input) {
       !plan.structureRequest && !plan.decision?.candidates.some(c=>c.source==='request')) {
     throw Error('本地规则支持保持、更甜、更干净、减少苦、更浓、更清爽或指定 1:14–1:17。自由描述可选 DeepSeek。')
   }
-  const {resize,adjustOne}=require('./plan-payload')
+  const {resize,adjustOne,executableWater}=require('./plan-payload')
   // A new general goal cannot silently stack another change onto the tasted cup.
   if (adjusts[target] && (!enforceCup || revision)) {
     const [axis,delta]=adjusts[target]
@@ -70,7 +73,10 @@ function rule(input) {
       if (route.target_ratio===13 && route.bypass_ml===40) throw Error('陈豆方案固定 1:13 过粉，请保留该结构。')
       const next=payload.recipe.grandWater/dose+delta
       if (next<14 || next>17) adjustmentNotice='本次调整会超出常规过粉比 1:14–1:17，已保留当前水量。'
-      else draft=resize(payload,dose,next,payload.bypassMl||0)
+      else {
+        const bypass=plan.useProfileBypass ? bypassVolume(plan.preference,executableWater(dose,next)) : payload.bypassMl||0
+        draft=resize(payload,dose,next,bypass)
+      }
     } else adjustmentNotice=adjustOne(payload,{axis,delta},mode) || ''
   }
   frames(draft)
@@ -83,9 +89,9 @@ function rule(input) {
 }
 async function plan(options) {
   const {bean,dose,mode,goal,state,person_id,currentDraft,note} = options
-  const pref=contract.personalPreference(state.preferences.find(p=>String(p.person_id)===String(person_id)),person_id)
+  const pref=contract.personalPreference(state.preferences.find(p=>String(p.person_id)===String(person_id)),person_id,options.useAI)
   const input = {bean,dose,mode,goal,person_id,person_name:(state.people.find(p=>p.id===person_id)||{}).name,
-    ...contract.planningHistory(bean.id,person_id,state),preference:pref,
+    ...contract.planningHistory(bean.id,person_id,state),preference:{...pref,person_id},
     revision:currentDraft ? {current_payload:currentDraft.payload,skeleton:currentDraft.skeleton,note} : null}
   if (!options.useAI) return rule(input)
   input.bean=project(bean,beanFields)

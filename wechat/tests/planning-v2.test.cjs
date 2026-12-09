@@ -30,6 +30,40 @@ function draft(contract,input) {
   const obj=JSON.parse(content.split('\n输出 JSON，字段示例：')[1])
   return {context,obj,content,check:raw=>contract.validate(JSON.stringify(raw||obj),context)}
 }
+test('首杯按实际过粉水换算比例，修方、同豆和专用结构保留原旁通',async()=>{
+  const pref={person_id:1,bypass_percent:10,target_ratio:15,recipe_prompt:'保留白茶香',preference_text:'旧笔记不发送'}
+  const first=options({preference:pref,brews:[],recipes:[],feedback:[]})
+  for (const engine of [client,cloud]) {
+    for (const [dose,water,bypass] of [[15,225,25],[12,180,20]]) {
+      const x=draft(engine,{...first,dose})
+      assert.equal(x.check().payload.recipe.grandWater,water)
+      assert.equal(x.check().payload.bypassMl,bypass)
+      assert.equal(x.check().payload.bypassTempC,92)
+      assert.match(x.content,/保留白茶香/)
+      assert.doesNotMatch(x.content,/旧笔记不发送/)
+      const wrong=structuredClone(x.obj);wrong.payload.bypassMl=bypass+1
+      assert.throws(()=>x.check(wrong),/水|旁通/)
+    }
+    const explicit=draft(engine,{...first,goal:'1:16'})
+    assert.equal(explicit.check().payload.bypassMl,27)
+    const actual={...machine,bypassMl:10,bypassTempC:92}
+    const paired=draft(engine,options({preference:pref,recipes:[{...recipe,payload:actual}]}))
+    assert.equal(paired.check().payload.bypassMl,10)
+    const revised=draft(engine,{...first,revision:{current_payload:actual,note:'保持',skeleton:'①'}})
+    assert.match(revised.content,/保留白茶香/)
+    assert.equal(revised.check().payload.bypassMl,10)
+    const huge={...first,preference:{...pref,bypass_percent:85}}
+    assert.throws(()=>draft(engine,huge),/500 ml/)
+    assert.equal(draft(engine,{...huge,goal:'冰冲'}).check().payload.bypassMl,undefined)
+    assert.equal(draft(engine,{...huge,bean:{...bean,roast_date:'2020-01-01'}}).check().payload.bypassMl,40)
+    const other=draft(engine,{...first,person_id:2})
+    assert.doesNotMatch(other.content,/保留白茶香/)
+    assert.equal(other.check().payload.bypassMl,undefined)
+  }
+  const local=await plan({...first,goal:'更浓',useAI:false,state:{...first,people:[{id:1}],preferences:[pref]}})
+  assert.equal(local.payload.recipe.grandWater,210)
+  assert.equal(local.payload.bypassMl,23)
+})
 test('云端和手机锁定反馈调整；异人反馈与旧偏好不入提示',()=>{
   for (const engine of [client,cloud]) {
     const pref=draft(engine,options({brews:[],recipes:[],feedback:[]}))

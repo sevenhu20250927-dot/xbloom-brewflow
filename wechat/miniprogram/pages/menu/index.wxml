@@ -26,7 +26,18 @@
     <view class="head">过粉比 · 1:{{editRatio}}</view>
     <slider min="14" max="17" step="1" value="{{editRatio}}" bindchange="chooseRatio" activeColor="#49666b" aria-label="偏好的过粉比"/>
     <view class="meta">15 g 豆用 {{15 * editRatio}} ml 水冲过粉床。{{adding || !ratioConfirmed ? '滑动确认个人过粉比，未设置时首杯用 1:16。' : '保存后用于首杯拟方。'}}</view>
-    <label class="bypass-pref">普通豆额外旁通 10 ml<switch checked="{{editBypass}}" color="#49666b" bindchange="chooseBypass"/></label>
+    <view class="pref-label">普通豆旁通</view>
+    <picker range="{{bypassModes}}" value="{{editBypassMode}}" bindchange="chooseBypass" disabled="{{!!busy}}">
+      <view class="filter">{{bypassModes[editBypassMode]}} ▾</view>
+    </picker>
+    <label wx:if="{{editBypassMode}}" class="pref-label">{{editBypassMode===1 ? '旁通占总注水量（%）' : '旁通水量（ml）'}}
+      <input class="search" type="{{editBypassMode===1 ? 'digit' : 'number'}}" value="{{editBypassValue}}" bindinput="typeBypass" />
+    </label>
+    <view wx:if="{{bypassHint}}" class="meta">{{bypassHint}}</view>
+    <label class="pref-label">个人拟方提示词（选填）
+      <textarea class="search" value="{{editPrompt}}" maxlength="500" bindinput="typePrompt" placeholder="例如：我喜欢白茶感，希望保留花香，尾段少一点涩。"/>
+    </label>
+    <view class="meta">用 DeepSeek 为「{{editName || '这位品饮人'}}」拟方或修方时，会带上这段文字。清空并保存即可移除。</view>
     <view wx:if="{{!adding && preference}}" class="meta">以前记录的口味 · {{preference}}（只读）</view>
     <view class="actions">
       <button class="small" bindtap="savePref" disabled="{{!!busy}}">保存</button>
@@ -60,7 +71,7 @@
       </view>
       <view wx:if="{{scope==='taste'}}" class="card">
         <view class="head">{{personName}} 的口味</view>
-        <view class="meta">{{ratioConfirmed ? '偏好过粉比' : '默认过粉比'}} 1:{{targetRatio}} · {{bypassMl ? '普通豆旁通 10 ml' : '普通豆关闭旁通'}}</view>
+        <view class="meta">{{ratioConfirmed ? '偏好过粉比' : '默认过粉比'}} 1:{{targetRatio}} · {{bypassPercent ? '旁通占总注水量 '+bypassPercent+'%' : bypassMl ? '固定旁通 '+bypassMl+' ml' : '普通豆关闭旁通'}}</view>
         <view class="actions">
           <button class="small" bindtap="editProfile" disabled="{{!!busy}}">编辑口味</button>
           <button class="small" bindtap="aiMenu" disabled="{{!!busy}}" loading="{{busy==='根据口味选豆'}}">{{hasAI ? '重新推荐' : '用 DeepSeek 推荐'}}</button>

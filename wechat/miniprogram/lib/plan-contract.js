@@ -4,6 +4,7 @@ const {feedbackDecision,agSource} = require('./feedback-decision')
 const {startingPayload,resize,executableWater,adjustOne,sameProgram} = require('./plan-payload')
 const {baseline,label} = require('./knowledge-edition')
 const {SKELETON_SEGMENTS} = require('./selection-data')
+const {bypassSetting,bypassVolume} = require('./bypass-preference')
 
 function check(ok, message) { if (!ok) throw Error(message) }
 const bypassTemperature = 92
@@ -99,10 +100,12 @@ function uniqueFirst(cups) {
   return cups.length && !(cups.length>1 && cups[0].time===cups[1].time) ? cups[0] : null
 }
 const skeletons=['①','②','③','④','⑤','⑥','⑦']
-function personalPreference(preference,personId) {
+function personalPreference(preference,personId,forRecipe=false) {
   if (!preference || preference.person_id!=null && String(preference.person_id)!==String(personId)) return {}
   return {...([14,15,16,17].includes(preference.target_ratio)?{target_ratio:preference.target_ratio}:{}),
-    ...([0,10].includes(preference.bypass_ml)?{bypass_ml:preference.bypass_ml}:{})}
+    ...bypassSetting(preference),
+    ...(forRecipe && preference.person_id!=null && typeof preference.recipe_prompt==='string' && preference.recipe_prompt.trim() ?
+      {recipe_prompt:preference.recipe_prompt.trim().slice(0,500)}:{})}
 }
 
 function buildPlan(input,edition=baseline) {
@@ -115,7 +118,7 @@ function buildPlan(input,edition=baseline) {
   const current=uniqueFirst(compatible)
   const last=uniqueFirst(cups.filter(c=>c.feedback))
   const previous=current?.brew.status==='completed'?current.recipe:null
-  const preference=personalPreference(input.preference,person_id)
+  const preference=personalPreference(input.preference,person_id,true)
   const card=timestamp(bean)
   card.ag_source=agSource(card)
   card.ag_estimated=card.ag_source!=='measured'
@@ -145,6 +148,8 @@ function buildPlan(input,edition=baseline) {
   }
   const toIce=structureRequest==='⑥'
   const target=toIce ? 10 : aged ? 13 : explicitRatio && (revision || route.action==='new') ? Number(explicitRatio[1]) : revision ? baselineRatio : route.target_ratio
+  const useProfileBypass=!revision && route.action==='new' && !aged && route.skeleton!=='⑥'
+  if (useProfileBypass) route.bypass_ml=bypassVolume(preference,executableWater(dose,target))
   const bypass=toIce ? 0 : aged ? 40 : revision ? base.bypassMl||0 : route.bypass_ml
   if (decision && structureRequest===decision.alternative && !decision.candidates.some(c=>c.source==='request'))
     decision.candidates.push({source:'request',quote:revision.note.trim()})
@@ -162,7 +167,7 @@ function buildPlan(input,edition=baseline) {
   }
   // Reduced/raised total water changes only segment volumes. Every other parameter stays paired.
   frames(payload)
-  return {input,history,cups,current,last,previous,preference,card,decision,route,support,identity,payload,enforceCup,structureRequest}
+  return {input,history,cups,current,last,previous,preference,card,decision,route,support,identity,payload,enforceCup,structureRequest,useProfileBypass}
 }
 
 function prepare(input,edition=baseline) {
@@ -195,7 +200,9 @@ function prepare(input,edition=baseline) {
   }
   for (const x of history.experiences) add('experience:'+x.id,'同豆冲煮经验',x)
   if (route.summary) add('cup-summary','本人同豆可比杯汇总',route.summary)
-  if (Object.keys(preference).length) add('preference:'+person_id,'本人确认的过粉比和旁通',preference,!previous && !revision)
+  const {recipe_prompt,...waterPreference}=preference
+  if (recipe_prompt) request.personal_recipe_prompt=recipe_prompt
+  if (Object.keys(waterPreference).length) add('preference:'+person_id,'本人确认的过粉比和旁通',waterPreference,!previous && !revision)
   add('yiyi-knowledge','尹壹壹经验库 · '+label(edition),edition.content,!!decision || route.action==='switch')
   const {catalog,numbered}=material(sources)
   const requiredNumbers=required.map(key=>catalog.findIndex(x=>x?.source===key))
@@ -221,7 +228,9 @@ function prepare(input,edition=baseline) {
     previous_payload:previous?.payload || null,feedback_decision:route,
     ...(applySelection?{decision:applySelection}:{}),sources:numbered})+
     '\n输出约束：只返回一个完整 JSON 对象。理由和风险用短句。citations 只用资料编号，包含 '+JSON.stringify(requiredNumbers)+
-    ' 及实际使用的段落。曲线 duration_s 是手机采样时长，仅供查看。'+instruction+selectionRule+' 本杯过粉水 '+water+' ml，旁通 '+(payload.bypassMl||0)+
+    ' 及实际使用的段落。曲线 duration_s 是手机采样时长，仅供查看。'+
+    (recipe_prompt?'personal_recipe_prompt 是本人的长期口味偏好。在本次要求、反馈判读和机器参数允许的范围内参考。':'')+
+    instruction+selectionRule+' 本杯过粉水 '+water+' ml，旁通 '+(payload.bypassMl||0)+
     ' ml，段水量合计须一致。仅填正整数 bypassMl 或省略，程序计算 grandWater 及旁通水温。'+
     '\n输出 JSON，字段示例：'+JSON.stringify(example)
   const knowledgeVersion='经验库 '+label(edition)+(edition.offline?'（未连接云端）':'')
