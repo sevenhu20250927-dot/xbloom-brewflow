@@ -63,6 +63,24 @@ test('only the matching account resumes a bound ledger, even with both accounts 
   assert.equal(back.orders.find(o=>o.id===order.id).status,'ordered')
 })
 
+test('新添加的磨保存在当前微信账本，重试只添加一次，切换账号各自独立', async()=>{
+  const f=fixture()
+  const first=f.launch()
+  const input={request_id:'mill-a',name:'办公室手磨'}
+  const saved=await first.addGrinder(input)
+  assert.deepEqual(await first.addGrinder(input),saved)
+  assert.deepEqual((await first.state()).grinders,[saved])
+  f.env.account=b
+  const second=f.launch()
+  assert.deepEqual((await second.state()).grinders,[])
+  await assert.rejects(second.addGrinder({request_id:'mill-b',name:'   '}),/名称/)
+  const other=await second.addGrinder({request_id:'mill-b',name:'我的备用磨',c40:true})
+  assert.equal(other.model,'c40')
+  assert.deepEqual((await second.state()).grinders,[other])
+  f.env.account=a
+  assert.deepEqual((await f.launch().state()).grinders,[saved])
+})
+
 test('unbound old data is preserved and never auto-uploaded, and first offline access fails closed',async()=>{
   const f = fixture()
   f.oldLedger(null)

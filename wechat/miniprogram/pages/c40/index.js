@@ -2,20 +2,23 @@ const store = require('../../lib/store')
 const mills = require('../../lib/grinders')
 const same = (a,b) => a != null && b != null && String(a) === String(b)
 
-function availableGrinders(recipes) {
+function availableGrinders(recipes, saved) {
+  // Keep the physical IDs and last-used axle of mills in earlier cups.
   const unique = new Map()
-  // Newest approved recipe first; the same physical mill can change axles.
   for (const recipe of recipes) {
     const gear = mills.gearOf(recipe)
     if (!gear?.grinder_id || unique.has(gear.grinder_id)) continue
     unique.set(gear.grinder_id,{id:gear.grinder_id,model:gear.model || 'c40',name:gear.name,axle:gear.axle || ''})
   }
-  return [...unique.values()]
+  for (const row of saved || []) if (!unique.has(row.id)) unique.set(row.id,row)
+  const preset = unique.get('primary-c40') || {id:'primary-c40',model:'c40',name:'C40'}
+  unique.delete(preset.id)
+  return [preset,...unique.values()]
 }
 
 Page({
-  data:{loading:true,ready:false,busy:false,error:'',orderTitle:'',models:mills.models,model:'',
-    grinders:[],grinderId:'',newGrinder:false,name:'',axle:'',setting:''},
+  data:{loading:true,ready:false,busy:false,error:'',orderTitle:'',model:'',
+    grinders:[],grinderId:'',adding:false,addName:'',addC40:false,axle:'',setting:''},
   onLoad(options) {
     this.orderId = options.order_id
     this.revision = options.revision
@@ -37,37 +40,55 @@ Page({
       const {state,order} = await this.readOrder()
       if (this.closed || serial !== this.reloadSerial) return
       this.revision = order.revision || 0
-      this.available = availableGrinders(state.recipes)
+      const grinders = availableGrinders(state.recipes,state.grinders)
+      const owner = state.viewer.account || 'shared'
+      const reset = owner !== this.owner || !grinders.some(row=>row.id===this.data.grinderId)
+      this.owner = owner
       const person = state.people.find(row => same(row.id,order.person_id))
       const bean = state.beans.find(row => same(row.id,order.bean_id))
       this.setData({loading:false,ready:true,orderTitle:[person?.name,bean?.name].filter(Boolean).join(' · '),
-        grinders:this.available.filter(row=>row.model===this.data.model)})
+        grinders})
+      if (reset) this.selectMill(grinders[0])
     } catch (err) {
       if (!this.closed && serial === this.reloadSerial) this.setData({loading:false,error:err.message || String(err)})
     }
   },
-  chooseModel(e) {
-    const model = e.currentTarget.dataset.model
-    if (!mills.modelLabel(model) || model===this.data.model) return
-    const grinders = this.available.filter(row=>row.model===model)
-    this.setData({model,grinders})
-    this.selectMill(grinders[0])
+  chooseGrinder(e) {
+    const row = this.data.grinders.find(row=>row.id===e.currentTarget.dataset.id)
+    if (row && (row.id!==this.data.grinderId || this.data.adding)) this.selectMill(row)
   },
   selectMill(row) {
-    const model = this.data.model
-    const additional = !row && this.data.grinders.length>0
-    this.setData({grinderId:row?.id || (additional ? store.requestId() : 'primary-'+model),
-      newGrinder:additional,name:row?.name || (additional ? '' : mills.modelLabel(model)),axle:row?.axle || '',setting:'',error:''})
+    this.setData({grinderId:row.id,model:row.model,axle:row.axle || '',setting:'',adding:false,addName:'',addC40:false,error:''})
   },
-  chooseGrinder(e) { this.selectMill(this.data.grinders.find(row=>row.id===e.detail.value)) },
-  typeName(e) { this.setData({name:e.detail.value,error:''}) },
+  openAdd() {
+    this.addId = store.requestId()
+    this.setData({adding:true,addName:'',addC40:false,error:''})
+  },
+  cancelAdd() { this.setData({adding:false,error:''}) },
+  typeName(e) { this.setData({addName:e.detail.value,error:''}) },
+  setAddC40(e) { this.setData({addC40:e.detail.value}) },
+  async saveGrinder() {
+    if (this.data.busy || !this.data.ready || !this.data.adding) return
+    this.setData({busy:true,error:''})
+    try {
+      const row = await store.addGrinder({request_id:this.addId,name:this.data.addName,c40:this.data.addC40})
+      if (this.closed) return
+      this.setData({grinders:[...this.data.grinders.filter(mill=>mill.id!==row.id),row]})
+      this.selectMill(row)
+    } catch (err) {
+      if (!this.closed) this.setData({error:err.message || String(err)})
+    } finally {
+      if (!this.closed) this.setData({busy:false})
+    }
+  },
   chooseAxle(e) { this.setData({axle:e.detail.value,setting:'',error:''}) },
   typeSetting(e) { this.setData({setting:e.detail.value,error:''}) },
   async continueToStudio() {
-    const {ready,busy,model,grinderId,name,axle,setting} = this.data
-    if (!ready || busy) return
-    if (!model || !name.trim()) return this.setData({error:'请选择磨豆机，并填写名称。'})
-    const gear = {grinder_id:grinderId,name:name.trim()}
+    const {ready,busy,model,grinderId,axle,setting,grinders} = this.data
+    if (!ready || busy || this.data.adding) return
+    const selected = grinders.find(mill=>mill.id===grinderId)
+    if (!selected) return this.setData({error:'请选择磨豆机。'})
+    const gear = {grinder_id:grinderId,name:selected.name}
     try {
       if (model==='c40') {
         if (!['standard','red_clix'].includes(axle)) throw Error('请选择本杯使用的 C40 调节轴。')

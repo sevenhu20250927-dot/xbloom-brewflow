@@ -1,9 +1,8 @@
 // C40 records predate model selection and carry clicks and axle in recipe.c40.
-const models = [
-  {id:'c40',label:'C40'}, {id:'zp6',label:'ZP6'}, {id:'df64_lsv3',label:'DF64 + LSV3'}
-]
-function modelLabel(model) {
-  return models.find(row=>row.id===model)?.label || ''
+const labels = {c40:'C40', zp6:'ZP6', df64_lsv3:'DF64 + LSV3'}
+function modelForName(name) {
+  const compact = name.replace(/\s+/g,'').toLowerCase()
+  return Object.keys(labels).find(id=>labels[id].replace(/\s+/g,'').toLowerCase()===compact) || 'custom'
 }
 function gearOf(recipe) {
   return recipe?.grinder || recipe?.c40 || null
@@ -13,11 +12,12 @@ function dial(value) {
   return value.trim()
 }
 function checkDialGear(gear) {
-  if (!['zp6','df64_lsv3'].includes(gear?.model)) throw Error('请选择 ZP6 或 DF64 + LSV3。')
+  if (!['zp6','df64_lsv3','custom'].includes(gear?.model)) throw Error('请选择这杯使用的磨豆机。')
   return {model:gear.model,setting:dial(gear.setting)}
 }
 function description(gear) {
-  const model = modelLabel(gear.model || 'c40')
+  if (gear.model==='custom') return gear.name
+  const model = labels[gear.model || 'c40']
   const name = gear.name && gear.name !== model ? model+' · '+gear.name : model
   return gear.model ? name : name+' · '+(gear.axle==='red_clix'?'Red Clix 红轴':'标准轴')
 }
@@ -32,4 +32,4 @@ function actual(gear,value) {
 function actualLabel(gear,value) {
   return value==null ? '' : String(value)+(gear.model?'':' 格')
 }
-module.exports = {models,modelLabel,gearOf,dial,checkDialGear,description,planned,actual,actualLabel}
+module.exports = {modelForName,gearOf,dial,checkDialGear,description,planned,actual,actualLabel}

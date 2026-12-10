@@ -239,6 +239,9 @@ test('实际共享 coffee 云函数按客户端能力读取记录，旧来客和
     return reply.data
   }
   const before = await ok('state',{},false)
+  const registered=await ok('addGrinder',{request_id:'private-mill',name:'虚构的手磨'},'all')
+  assert.equal(registered.model,'custom')
+  assert.deepEqual(structuredClone((await ok('state',{},'all')).grinders),[structuredClone(registered)])
   await ok('v2-c40/saveRecipe',save)
   await ok('v2-c40/beginBrew',start)
   await ok('finishBrew',{id:start.request_id,status:'completed',consumption_g:15})
@@ -267,6 +270,8 @@ test('实际共享 coffee 云函数按客户端能力读取记录，旧来客和
   assert.equal((await call('brewDetail',{id:'dial-b'},true)).ok,false)
   assert.equal((await call('brewDetail',{id:'dial-b'},false)).ok,false)
   owner = 'guest'
+  assert.equal((await ok('state',{},'all')).grinders,undefined)
+  assert.equal((await call('addGrinder',{request_id:'guest-add',name:'来自访客'},'all')).ok,false)
   const guestCup=await ok('brewDetail',{id:'dial-b'},'all')
   assert.equal(guestCup.tasting_grind,'ZP6 · 实际 4.3')
   assert.equal(guestCup.brewer_id,undefined)
@@ -280,7 +285,7 @@ test('实际共享 coffee 云函数按客户端能力读取记录，旧来客和
   assert.equal((await call('brewDetail',{id:start.request_id},false)).ok,false)
 })
 
-for (const [model,name,setting,used] of [['zp6','ZP6','4.5','4.7'],['df64_lsv3','DF64 + LSV3','52','51.5']]) {
+for (const [model,name,setting,used] of [['zp6','ZP6','4.5','4.7'],['df64_lsv3','DF64 + LSV3','52','51.5'],['custom','我的 K6','1圈+15','1圈+13']]) {
   test(name+' 从选磨、拟方到两人品饮，实际刻度归同一杯并与旧账隔离',async t=>{
     const read=await localLedger(t)
     const before=read()
@@ -293,8 +298,17 @@ for (const [model,name,setting,used] of [['zp6','ZP6','4.5','4.7'],['df64_lsv3',
     const select=page(picker)
     select.onLoad({order_id:orderId,revision:'3'})
     await select.onShow()
-    assert.deepEqual(select.data.models.map(m=>m.id),['c40','zp6','df64_lsv3'])
-    select.chooseModel({currentTarget:{dataset:{model}}})
+    assert.deepEqual(select.data.grinders.map(m=>m.model),['c40'])
+    select.openAdd()
+    select.typeName({detail:{value:name}})
+    await select.saveGrinder()
+    assert.equal(select.data.error,'')
+    const grinderId=select.data.grinderId
+    const reopened=page(picker)
+    reopened.onLoad({order_id:orderId,revision:'3'})
+    await reopened.onShow()
+    assert.deepEqual(reopened.data.grinders.map(m=>m.name),['C40',name])
+    select.chooseGrinder({currentTarget:{dataset:{id:grinderId}}})
     select.typeSetting({detail:{value:setting}})
     let url
     wx.navigateTo=opts=>{url=opts.url}
@@ -307,7 +321,7 @@ for (const [model,name,setting,used] of [['zp6','ZP6','4.5','4.7'],['df64_lsv3',
     await reload
     assert.equal(pg.data.orderId,orderId)
     assert.equal(pg.data.gear.model,model)
-    assert.deepEqual(read(),before)
+    assert.deepEqual(read(),{...before,grinders:[{id:grinderId,model,name}]})
     await pg.generate()
     const contract=require('../miniprogram/lib/plan-contract')
     const request=contract.prepare({bean:pg.snapshot.beans[0],mode:'grind_own',dose:15,goal:'',person_id:1,
@@ -317,7 +331,7 @@ for (const [model,name,setting,used] of [['zp6','ZP6','4.5','4.7'],['df64_lsv3',
     await pg.accept()
     assert.equal(pg.data.phase,'prepare',pg.data.error)
     const recipe=pg.recipe
-    assert.deepEqual(recipe.grinder,{model,grinder_id:'primary-'+model,name,setting})
+    assert.deepEqual(recipe.grinder,{model,grinder_id:grinderId,name,setting})
     wx.showModal=opts=>{assert.ok(opts.content.includes(name+' 计划 '+setting+'，实际 '+used));opts.success({confirm:true})}
     const load=t.mock.method(ble,'load',async()=>{})
     t.mock.method(ble,'start',async()=>{})
@@ -346,7 +360,7 @@ for (const [model,name,setting,used] of [['zp6','ZP6','4.5','4.7'],['df64_lsv3',
     const next=await store.createOrder({request_id:'second-order',bean_id:beanId,person_id:2,mode:'xbloom'})
     select.onLoad({order_id:next.id,revision:String(next.revision || 0)})
     await select.reload()
-    assert.equal(select.data.grinders[0].id,recipe.grinder.grinder_id)
+    assert.deepEqual(select.data.grinders.map(m=>m.id),['primary-c40',recipe.grinder.grinder_id])
     assert.equal(after.beans.find(b=>b.id===beanId).remaining_grams,75)
   })
 }

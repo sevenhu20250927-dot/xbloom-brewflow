@@ -112,7 +112,10 @@ async function state(db, viewer) {
     const {samples, events, trace_refs, ...summary} = b.observations || {}
     return Object.assign({},b,{observations:summary})
   })
-  if (viewer.role === 'operator') return s
+  if (viewer.role === 'operator') {
+    if (db.c40_supported) s.grinders = await db.all('grinders')
+    return s
+  }
   s.people = s.people.filter(p => p.id === viewer.person_id)
   s.beans = s.beans.map(publicBean)
   s.orders = s.orders.filter(o => o.person_id === viewer.person_id)
@@ -155,6 +158,19 @@ async function pendingOrder(db, owner, use, beanId) {
 async function apply(db, action, p, viewer) {
   check(p && typeof p === 'object' && !Array.isArray(p), '请求无效')
   const now = new Date().toISOString()
+  if (action === 'addGrinder') {
+    operator(viewer)
+    const name = text(p.name,40)
+    check(name,'请填写磨豆机名称')
+    const model = p.c40 === true ? 'c40' : mills.modelForName(name)
+    const key = requestKey(p)
+    const existing = await db.get('grinders',key)
+    if (existing) {
+      check(existing.name===name && existing.model===model,'这次添加已保存，请重新打开磨豆机列表')
+      return existing
+    }
+    return db.put('grinders',{id:key,model,name})
+  }
   if (action === 'saveBean' || action === 'importBean') {
     operator(viewer)
     const externalId = action === 'importBean' ? id(p.id) : null

@@ -219,7 +219,7 @@ function scheduleSync() {
   },500)
 }
 module.exports = {requestId,syncInventory,scheduleSync}
-for (const action of ['state','brewDetail','saveBean','importBean','createOrder','updateOrder','cancelOrder','saveRecipe','beginBrew','finishBrew','saveFeedback','savePreference','createProfile','removeProfile','saveExperience']) {
+for (const action of ['state','brewDetail','addGrinder','saveBean','importBean','createOrder','updateOrder','cancelOrder','saveRecipe','beginBrew','finishBrew','saveFeedback','savePreference','createProfile','removeProfile','saveExperience']) {
   module.exports[action] = async data => {
     const result = await call(action,data)
     if (['saveBean','importBean','finishBrew'].includes(action)) scheduleSync()

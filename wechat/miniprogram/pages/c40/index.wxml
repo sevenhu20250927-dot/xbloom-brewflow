@@ -8,15 +8,16 @@
     <view class="panel">
       <view class="heading">这杯用哪款磨豆机？</view>
       <view class="model-list">
-        <button wx:for="{{models}}" wx:key="id" data-model="{{item.id}}" class="{{model === item.id ? 'main' : ''}}" aria-pressed="{{model === item.id}}" disabled="{{busy}}" bindtap="chooseModel">{{item.label}}</button>
+        <button wx:for="{{grinders}}" wx:key="id" data-id="{{item.id}}" class="{{grinderId === item.id && !adding ? 'main' : ''}}" aria-pressed="{{grinderId === item.id && !adding}}" disabled="{{busy}}" bindtap="chooseGrinder">{{item.name}}</button>
+        <button wx:if="{{!adding}}" disabled="{{busy}}" bindtap="openAdd">＋ 添加磨豆机</button>
       </view>
-      <radio-group wx:if="{{grinders.length}}" bindchange="chooseGrinder">
-        <label wx:for="{{grinders}}" wx:key="id" class="choice"><radio color="#49666b" value="{{item.id}}" checked="{{grinderId === item.id}}" disabled="{{busy}}"/>{{item.name}}</label>
-        <label class="choice"><radio color="#49666b" value="new" checked="{{newGrinder}}" disabled="{{busy}}"/>另一台同型号磨豆机</label>
-      </radio-group>
-      <input wx:if="{{newGrinder}}" class="field" value="{{name}}" maxlength="40" placeholder="给这台磨取个名字" disabled="{{busy}}" bindinput="typeName"/>
+      <block wx:if="{{adding}}">
+        <input class="field" value="{{addName}}" maxlength="40" placeholder="型号或名称，例如 ZP6、办公室的手磨" disabled="{{busy}}" bindinput="typeName"/>
+        <label class="choice"><switch color="#49666b" checked="{{addC40}}" disabled="{{busy}}" bindchange="setAddC40"/>这是一台 C40（按格数记录）</label>
+        <view class="model-list"><button class="main" disabled="{{busy || !addName}}" bindtap="saveGrinder">保存磨豆机</button><button disabled="{{busy}}" bindtap="cancelAdd">取消</button></view>
+      </block>
     </view>
-    <view wx:if="{{model}}" class="panel">
+    <view wx:if="{{model && !adding}}" class="panel">
       <block wx:if="{{model === 'c40'}}">
         <view class="heading">调节轴</view>
         <radio-group class="axles" bindchange="chooseAxle">
@@ -28,6 +29,6 @@
       <input class="field" type="{{model === 'c40' ? 'number' : 'text'}}" maxlength="24" value="{{setting}}" placeholder="{{model === 'c40' ? '从零点调开的格数' : '填写你这台磨的刻度盘读数'}}" disabled="{{busy}}" bindinput="typeSetting"/>
     </view>
     <view wx:if="{{error}}" class="notice error">{{error}}</view>
-    <button wx:if="{{model}}" class="main" disabled="{{busy || !setting || (model === 'c40' && !axle)}}" loading="{{busy}}" bindtap="continueToStudio">去拟方</button>
+    <button wx:if="{{model && !adding}}" class="main" disabled="{{busy || !setting || (model === 'c40' && !axle)}}" loading="{{busy}}" bindtap="continueToStudio">去拟方</button>
   </block>
 </view>
