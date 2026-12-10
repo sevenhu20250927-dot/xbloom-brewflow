@@ -1,0 +1,33 @@
+<view class="work">
+  <view wx:if="{{loading}}" class="notice">正在读取订单…</view>
+  <view wx:elif="{{!ready}}" class="notice error">{{error}}</view>
+  <block wx:else>
+    <view class="gallery-heading"><view class="gallery-copy">
+      <view class="kicker">{{orderTitle}}</view><view class="headline">自研磨 + xBloom 冲煮</view>
+    </view></view>
+    <view class="panel">
+      <view class="heading">这杯用哪款磨豆机？</view>
+      <view class="model-list">
+        <button wx:for="{{models}}" wx:key="id" data-model="{{item.id}}" class="{{model === item.id ? 'main' : ''}}" aria-pressed="{{model === item.id}}" disabled="{{busy}}" bindtap="chooseModel">{{item.label}}</button>
+      </view>
+      <radio-group wx:if="{{grinders.length}}" bindchange="chooseGrinder">
+        <label wx:for="{{grinders}}" wx:key="id" class="choice"><radio color="#49666b" value="{{item.id}}" checked="{{grinderId === item.id}}" disabled="{{busy}}"/>{{item.name}}</label>
+        <label class="choice"><radio color="#49666b" value="new" checked="{{newGrinder}}" disabled="{{busy}}"/>另一台同型号磨豆机</label>
+      </radio-group>
+      <input wx:if="{{newGrinder}}" class="field" value="{{name}}" maxlength="40" placeholder="给这台磨取个名字" disabled="{{busy}}" bindinput="typeName"/>
+    </view>
+    <view wx:if="{{model}}" class="panel">
+      <block wx:if="{{model === 'c40'}}">
+        <view class="heading">调节轴</view>
+        <radio-group class="axles" bindchange="chooseAxle">
+          <label class="choice"><radio color="#49666b" value="standard" checked="{{axle === 'standard'}}" disabled="{{busy}}"/>标准轴</label>
+          <label class="choice"><radio color="#49666b" value="red_clix" checked="{{axle === 'red_clix'}}" disabled="{{busy}}"/>Red Clix 红轴</label>
+        </radio-group>
+      </block>
+      <view class="heading">计划研磨度</view>
+      <input class="field" type="{{model === 'c40' ? 'number' : 'text'}}" maxlength="24" value="{{setting}}" placeholder="{{model === 'c40' ? '从零点调开的格数' : '填写你这台磨的刻度盘读数'}}" disabled="{{busy}}" bindinput="typeSetting"/>
+    </view>
+    <view wx:if="{{error}}" class="notice error">{{error}}</view>
+    <button wx:if="{{model}}" class="main" disabled="{{busy || !setting || (model === 'c40' && !axle)}}" loading="{{busy}}" bindtap="continueToStudio">去拟方</button>
+  </block>
+</view>

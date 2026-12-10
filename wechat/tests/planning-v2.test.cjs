@@ -24,8 +24,8 @@ function options(change={}) {
   return {bean,dose:15,mode:'xbloom',goal:'',person_id:1,recipes:[recipe],brews:[brew],feedback:[clean],
     experiences:[],preference:{person_id:1,target_ratio:17,bypass_ml:10,preference_text:'不可进入拟方的私人旧文本'},...change}
 }
-function draft(contract,input) {
-  const {context,messages}=contract.prepare(input,baseline)
+function draft(contract,input,edition=baseline) {
+  const {context,messages}=contract.prepare(input,edition)
   const content=messages[0].content
   const obj=JSON.parse(content.split('\n输出 JSON，字段示例：')[1])
   return {context,obj,content,check:raw=>contract.validate(JSON.stringify(raw||obj),context)}
@@ -152,6 +152,65 @@ test('只降低末段水温 1℃，保留段数、骨架及其余参数；点名
     const lastPour=draft(engine,options({revision:{...revision,note:'第四段降温1℃'}}))
     lastPour.obj.skeleton='②'
     assert.throws(()=>lastPour.check(),/骨架/)
+  }
+})
+
+test('审核意见从骨架1改到骨架3，手机及云端都校验目标和实际注水段数',()=>{
+  const simulatedEdition={release:'v1.10.0',revision:3,content:'虚构经验资料，仅供离线验证'}
+  for (const engine of [client,cloud]) for (const edition of [baseline,simulatedEdition]) {
+    const revision={current_payload:machine,skeleton:'①',note:'我想从骨架1手动修正到骨架3'}
+    const input=options({goal:'本杯用骨架1',revision})
+    const forward=draft(engine,input,edition)
+    assert.equal(forward.context.request.target_skeleton,'③')
+    const revised=forward.check()
+    assert.equal(revised.skeleton,'③')
+    assert.equal(revised.payload.recipe.pours.length,5)
+    assert.equal(revised.payload.recipe.grandWater,machine.recipe.grandWater)
+    const wrong=structuredClone(forward.obj)
+    wrong.payload=structuredClone(machine)
+    assert.throws(()=>forward.check(wrong),/骨架|段/)
+    wrong.skeleton='①'
+    assert.throws(()=>forward.check(wrong),/骨架|段/)
+    const mislabeled=draft(engine,{...input,revision:{...revision,skeleton:'③',note:'我要5段'}},edition).check()
+    assert.equal(mislabeled.payload.recipe.pours.length,5)
+    const back=draft(engine,{...input,revision:{current_payload:revised.payload,skeleton:'③',note:'从骨架三改回骨架一'}},edition).check()
+    assert.equal(back.skeleton,'①')
+    assert.equal(back.payload.recipe.pours.length,4)
+    assert.equal(machine.recipe.pours.length,4)
+  }
+})
+
+test('「使用骨架3，五段萃取」是本次要求，改写备注仍保留四段的结果被拒绝',async()=>{
+  const note='使用骨架3，五段萃取'
+  const input=options({goal:'',revision:{current_payload:machine,skeleton:'①',note}})
+  for (const engine of [client,cloud]) {
+    const run=draft(engine,input)
+    const data=JSON.parse(run.content.split('\n资料 JSON：')[1].split('\n输出约束：')[0])
+    assert.equal(data.request.target_skeleton,'③')
+    assert.deepEqual(Object.values(data.sources.request.passages),[note])
+    assert.equal(data.revision.skeleton,'①')
+    assert.equal(data.revision.current_payload.recipe.pours.length,4)
+    assert.equal(data.revision.note,undefined)
+    assert.ok(!JSON.stringify(data.sources.draft).includes(note))
+    const wrong={...run.obj,skeleton:'①',payload:structuredClone(machine),rationale:['本杯以实际段数与骨架1为准，note已改']}
+    assert.throws(()=>run.check(wrong),/骨架|段/)
+    const result=run.check()
+    assert.equal(result.skeleton,'③')
+    assert.equal(result.payload.recipe.pours.length,5)
+  }
+  const local=await plan({...input,currentDraft:recipe,note,useAI:false,state:{...input,people:[{id:1}],preferences:[]}})
+  assert.equal(local.skeleton,'③')
+  assert.equal(local.payload.recipe.pours.length,5)
+})
+
+test('编号只在明确换骨架时生效，段次、否定和疑问保留原结构',()=>{
+  const {requestedSkeleton}=require('../miniprogram/lib/skeleton-selection')
+  for (const note of ['从骨架1改到骨架3','把骨架改到3','骨架从1改成3','从骨架1改成3','请用第３号骨架','这杯请改用五段',
+    '我要5段','我要5段，不要4段','从4段改成5段','我想从四段换成五段注水']) {
+    assert.equal(requestedSkeleton(note),'③',note)
+  }
+  for (const note of ['不要把骨架1改到骨架3','骨架1的第三段降温1℃','如果太淡，改用骨架3','用骨架3吗？','骨架1，骨架3','只把第三段降低1℃','3']) {
+    assert.equal(requestedSkeleton(note),null,note)
   }
 })
 

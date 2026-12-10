@@ -3,8 +3,11 @@ const { plan } = require('../../lib/planning')
 const ble = require('../../lib/ble')
 const protocol = require('../../lib/protocol')
 const tuning = require('../../lib/recipe-tuning')
+const { requestedSkeleton } = require('../../lib/skeleton-selection')
 const { cupRate } = require('../../lib/flow-series')
 const { curveSnapshot } = require('../../lib/feedback-decision')
+const mills = require('../../lib/grinders')
+const { c40Settings, dialSettings } = require('../../lib/local-store')
 
 const modes = [
   { id: 'xbloom', text: 'xBloom 研磨＋冲煮' },
@@ -38,10 +41,11 @@ Page({
     temperatures:tuning.temperatures, grindSettings:tuning.grindSettings,
     phase: 'pick', loading: true, busy: '', error: '', beans: [], people: [], orders: [], editing: null,
     beanId: null, beanTitle: '', orderId: null, modes, modeIndex: 0, doses, doseIndex: doses.indexOf(15),
-    goal: '', note: '', useAI: false, draft: null, reasons: [], risks: [], evidence: [], savedRecipes: [], savedId: null,
+    goal: '', note: '', targetSkeleton:'', useAI: false, draft: null, reasons: [], risks: [], evidence: [], evidenceOpen:false, savedRecipes: [], savedId: null,
     drippers, dripperIndex: 0, rinse: false, rinseMl: 50, devices: [], connected: false,
     deviceName: '', status: '', machineBlocked: false, rinseDone: false, brewId: null, readings: emptyReadings, chartSamples: [],
     result: '', consumed: '', isOperator: false,
+    gear: null, actualSetting: '',
   },
   onLoad(query) {
     this.query = query || {}
@@ -49,6 +53,19 @@ Page({
     this.events = []
     const rinseMl = Number(getApp().globalData.rinseMl) || 50
     this.setData({ rinseMl, rinseEdit: String(rinseMl), useAI:require('../../lib/personal-deepseek').configured() || !!getApp().globalData.cloudEnv })
+    if (['c40','grinder'].includes(query?.entry)) {
+      try {
+        const gear = String(query.gear || '')
+        const input = JSON.parse(gear.startsWith('{') ? gear : decodeURIComponent(gear))
+        const selected = input.model ? dialSettings(input) : c40Settings(input)
+        if (!query.order_id || !/^\d+$/.test(query.revision)) throw Error('订单信息不完整')
+        this.grinderOrder = {id:query.order_id, revision:Number(query.revision)}
+        this.setData({gear:selected, gearName:mills.description(selected), plannedSetting:mills.planned(selected), modeIndex:1})
+      } catch (_) {
+        this.setData({loading:false, phase:'grinderUnavailable', error:'请返回选择磨豆机，重新核对本杯研磨度。'})
+        return
+      }
+    }
     this.reload()
   },
   onShow() {
@@ -92,9 +109,9 @@ Page({
       const orders = state.orders.filter(order => order.status === 'ordered')
         .sort((a,b) => String(a.created_at || '').localeCompare(String(b.created_at || '')))
         .map(order => ({
-          id:order.id, mode:order.mode, beanName:get(state.beans,order.bean_id)?.name || '咖啡豆',
+          id:order.id, beanName:get(state.beans,order.bean_id)?.name || '咖啡豆',
           personName:get(state.people,order.person_id)?.name || '点单人',
-          modeLabel:get(modes,order.mode)?.text || '制作方式待确认', note:order.note || '',
+          note:order.note || '',
         }))
       const people = state.people.filter(p => !p.archived)
       this.setData({ beans, people, orders, isOperator, editing:null, loading: false })
@@ -102,7 +119,8 @@ Page({
       this.query = {}
       if (!isOperator) return
       if (brew_id) await this.recoverBrew(brew_id)
-      else if (order_id || this.data.orderId) this.selectOrderId(order_id || this.data.orderId)
+      else if (this.grinderOrder || this.data.orderId) this.selectOrderId(this.grinderOrder?.id || this.data.orderId)
+      else if (order_id) this.setData({orders:[...orders.filter(o=>same(o.id,order_id)),...orders.filter(o=>!same(o.id,order_id))]})
     } catch (err) {
       if (!this.closed) this.setData({ loading: false, error: errorText(err) })
     }
@@ -117,11 +135,28 @@ Page({
   leaveOrder() {
     this.setData({phase:'pick', orderId:null, beanId:null, beanTitle:'', savedRecipes:[], goal:'', error:''})
   },
+  openGrinder(e) {
+    const id = e.currentTarget.dataset.id
+    if (this.data.busy || this.data.editing || !this.data.isOperator || this.data.gear) return
+    const order = get(this.snapshot.orders,id)
+    if (order?.status !== 'ordered') return
+    wx.navigateTo({url:'/pages/c40/index?order_id='+encodeURIComponent(id)+'&revision='+(order.revision || 0)})
+  },
+  backToGrinder() { wx.navigateBack() },
   selectOrderId(id) {
     const order = get(this.snapshot.orders, id)
+    if (this.grinderOrder && (this.grinderOrder.id !== id || order?.status !== 'ordered' ||
+        (order.revision || 0) !== this.grinderOrder.revision)) {
+      this.setData({phase:'grinderUnavailable', error:'这份订单已变化，请返回重新选择。'})
+      return
+    }
     if (!order || order.status !== 'ordered') {
       this.leaveOrder()
       this.setData({error:'这份订单已移出待制作队列。'})
+      return
+    }
+    if (!this.data.gear && order.mode!=='xbloom') {
+      this.leaveOrder()
       return
     }
     const changed = !same(id,this.data.orderId) || this.orderRevision !== (order.revision || 0)
@@ -129,6 +164,10 @@ Page({
     const bean = get(this.snapshot.beans,order.bean_id)
     const available = doses.filter(g => g <= Number(bean?.remaining_grams))
     if (!available.length) {
+      if (this.grinderOrder) {
+        this.setData({phase:'grinderUnavailable', error:'这份订单的余量不足 8 g，请返回核对库存。'})
+        return
+      }
       this.leaveOrder()
       this.setData({ error: '这份订单的余量不足 8 g，请重新核对订单。' })
       return
@@ -137,15 +176,15 @@ Page({
     const dose = Math.min(preferred,available[available.length-1])
     this.setData({orderId:order.id, beanId:bean.id, beanTitle:bean.name, error:'',
       doses:available, doseIndex:available.indexOf(dose), goal:changed ? order.note || '' : this.data.goal,
-      modeIndex:Math.max(0,modes.findIndex(m => m.id === order.mode))})
+      modeIndex:this.data.gear ? 1 : Math.max(0,modes.findIndex(m => m.id === order.mode))})
     this.listRecipes()
   },
-  selectOrder(e) { this.selectOrderId(e.currentTarget.dataset.id) },
-  setOrderMode(e) {
-    const {id, mode} = e.currentTarget.dataset
-    const next = mode || modes[Number(e.detail.value)]?.id
+  startXBloom(e) {
+    if (this.data.gear) return
+    const {id} = e.currentTarget.dataset
+    const next = 'xbloom'
     const order = get(this.snapshot.orders,id)
-    if (this.data.phase !== 'pick' || !this.data.isOperator || !order || !modes.some(m => m.id === next)) return
+    if (this.data.phase !== 'pick' || !this.data.isOperator || order?.status !== 'ordered' || this.data.editing) return
     return this.task('选择制作方式',async () => {
       if (order.mode !== next) {
         try {
@@ -153,8 +192,6 @@ Page({
             person_id:order.person_id,bean_id:order.bean_id,mode:next,note:order.note || ''})
           if (this.closed) return
           this.snapshot.orders = this.snapshot.orders.map(o => same(o.id,updated.id) ? updated : o)
-          const modeLabel = get(modes,updated.mode).text
-          this.setData({orders:this.data.orders.map(row => same(row.id,updated.id) ? {...row,mode:updated.mode,modeLabel} : row)})
           if (same(this.data.orderId,id)) this.orderRevision = updated.revision
         } catch (err) {
           await this.reload()
@@ -170,7 +207,7 @@ Page({
     this.setData({editing:{id:order.id, revision:order.revision || 0,
       beanIndex:this.data.beans.findIndex(b => same(b.id,order.bean_id)),
       personIndex:this.data.people.findIndex(p => same(p.id,order.person_id)),
-      modeIndex:modes.findIndex(m => m.id === order.mode), note:order.note || ''}})
+      mode:order.mode, note:order.note || ''}})
   },
   changeOrderField(e) {
     const field = e.currentTarget.dataset.field
@@ -181,10 +218,10 @@ Page({
     return this.task('保存订单',async () => {
       const edit = this.data.editing
       const bean = this.data.beans[edit.beanIndex], person = this.data.people[edit.personIndex]
-      if (!bean || !person || !modes[edit.modeIndex]) throw Error('请选择豆子、点单人和制作方式')
+      if (!bean || !person) throw Error('请选择豆子和点单人')
       try {
         await store.updateOrder({id:edit.id,expected_revision:edit.revision,bean_id:bean.id,
-          person_id:person.id,mode:modes[edit.modeIndex].id,note:edit.note})
+          person_id:person.id,mode:edit.mode,note:edit.note})
       } catch (err) {
         await this.reload()
         throw err
@@ -227,7 +264,8 @@ Page({
   },
   chooseDose(e) { this.setData({ doseIndex: Number(e.detail.value) }); this.listRecipes() },
   listRecipes() {
-    const matches = this.snapshot.recipes.filter(r => same(r.bean_id,this.data.beanId) &&
+    // Saved recipes have no taster ID. Each order with a selected grinder gets its own draft.
+    const matches = this.data.gear ? [] : this.snapshot.recipes.filter(r => same(r.bean_id,this.data.beanId) &&
       r.mode === modes[this.data.modeIndex].id && r.payload?.doseGrams === this.data.doses[this.data.doseIndex])
     this.setData({ savedRecipes: matches.map(r => ({id:r.id,title:r.title, date:(r.created_at || '').slice(0,10)})) })
   },
@@ -240,11 +278,15 @@ Page({
       this.originalDraft = chosen
       this.saveKey = null
       this.setData({ phase:'review',draft:chosen,savedId:chosen.id,tune:tuneView(chosen.payload), goal:chosen.goal || '',
-        reasons:lines(chosen.rationale),risks:lines(chosen.risks),evidence:lines(chosen.evidence),note:'' })
+        reasons:lines(chosen.rationale),risks:lines(chosen.risks),evidence:lines(chosen.evidence),evidenceOpen:false,note:'',targetSkeleton:'' })
     })
   },
   setGoal(e) { this.setData({ goal: e.detail.value }) },
-  setNote(e) { this.setData({ note: e.detail.value }) },
+  setNote(e) {
+    const note = e.detail.value
+    this.setData({note, targetSkeleton:requestedSkeleton(note) || ''})
+  },
+  toggleEvidence() { this.setData({evidenceOpen:!this.data.evidenceOpen}) },
   toggleAI(e) { this.setData({ useAI: e.detail.value === 'ai' }) },
   chooseDripper(e) { this.setData({ dripperIndex: Number(e.detail.value) }) },
   toggleRinse(e) { this.setData({ rinse: e.detail.value }) },
@@ -267,6 +309,10 @@ Page({
       if (!bean || Number(bean.remaining_grams) < dose) throw Error('库存不足所选粉量，请换豆或调整粉量。')
       const order = get(state.orders, this.data.orderId)
       if (!order || order.status !== 'ordered' || (order.revision || 0) !== this.orderRevision) {
+        if (this.grinderOrder) {
+          this.setData({phase:'grinderUnavailable'})
+          throw Error('这份订单已变化，请返回重新选择。')
+        }
         this.leaveOrder()
         await this.reload()
         throw Error('订单状态已变化，请从队列重新选择。')
@@ -275,6 +321,7 @@ Page({
       const note = this.data.note.trim()
       if (currentDraft && !note) throw Error('请写下希望调整的参数或口味。')
       const draft = await plan({ bean, dose, mode: modes[this.data.modeIndex].id, goal: this.data.goal.trim(),
+        ...(this.data.gear ? (this.data.gear.model ? {grinder:this.data.gear} : {c40:this.data.gear}) : {}),
         state, person_id:order.person_id,
         currentDraft, note, useAI: this.data.useAI })
       if (this.closed) return
@@ -283,7 +330,7 @@ Page({
       if (!currentDraft) this.baseRecipe = null
       this.originalDraft = draft
       this.setData({ draft, savedId:null, tune:tuneView(draft.payload), reasons: lines(draft.rationale), risks: lines(draft.risks), evidence: lines(draft.evidence),
-        note: '', phase: 'review' })
+        note: '', targetSkeleton:'', evidenceOpen:false, phase: 'review' })
     })
   },
   tuneRecipe(e) {
@@ -311,6 +358,8 @@ Page({
       this.recipe = this.data.savedId && this.baseRecipe ? this.baseRecipe :
         await store.saveRecipe({ ...draft, request_id: this.saveKey || (this.saveKey = key()),
           bean_id: this.data.beanId, mode: modes[this.data.modeIndex].id,
+          ...(this.data.gear ? {...(this.data.gear.model ? {mode:'external',grinder:this.data.gear} : {mode:'c40',c40:this.data.gear}),order_id:this.data.orderId,
+            expected_order_revision:this.orderRevision} : {}),
           goal: this.data.goal, parent_id:this.baseRecipe?.id || null })
       this.saveKey = null
       if (!this.closed) this.setData({ phase: 'prepare', status: '', error: '' })
@@ -336,6 +385,7 @@ Page({
       const info = await ble.connect(device.deviceId,event => this.onBle(event))
       if (this.closed || this.hidden) { await ble.disconnect(); return }
       this.attached = true
+      this.attachedDeviceId = device.deviceId
       this.setData({connected:true,machineBlocked:!!this.deviceError || info.waterOk === false,deviceName:device.name,devices:[],
         status:this.deviceError || (info.waterOk === false ? '机器报告缺水，请先补水。' : '已连接 '+device.name)})
       if (remember) {
@@ -394,16 +444,27 @@ Page({
       } finally { this.rinsing = false }
     })
   },
+  setActualSetting(e) { this.setData({actualSetting:e.detail.value}) },
   startCup() {
     return this.task('准备本杯', async () => {
       const mode = modes[this.data.modeIndex].id
       if (this.closed || this.active || !this.data.orderId) return
       if (mode !== 'manual' && (this.data.machineBlocked || !this.data.connected || (this.data.rinse && !this.data.rinseDone))) throw Error('请先核对机器、连接状态和所选润纸步骤。')
+      const gear = this.data.gear
+      const actual = gear ? mills.actual(gear,this.data.actualSetting) : null
+      const recordMode = gear ? (gear.model ? 'external' : 'c40') : mode
+      const brewer = this.attachedDeviceId
+      if (gear && (!brewer || this.recipe?.mode !== recordMode))
+        throw Error('请核对磨豆机、已审核配方和连接的机器。')
       const prompt = mode === 'manual' ? '确认器具、豆子和水已就位，开始本杯手冲记录？' :
         [this.data.rinseDone ? '请确认润纸水已倒掉。' : '', mode === 'grind_own' ? '请放好已磨咖啡粉、滤杯和接液杯。' : '请放好豆子、滤杯、滤纸和接液杯。', '确认后将按审核配方启动。'].join('')
-      if (!await confirm('开始这杯咖啡？', prompt, '确认开始') || this.closed) return
+      const confirmation = gear ? this.data.gearName+' 计划 '+this.data.plannedSetting+'，实际 '+mills.actualLabel(gear,actual)+'。'+prompt : prompt
+      if (!await confirm('开始这杯咖啡？', confirmation, '确认开始') || this.closed) return
+      if (gear && (!this.data.connected || this.data.machineBlocked || this.attachedDeviceId !== brewer))
+        throw Error('机器连接已变化，请重新确认。')
       this.active = await store.beginBrew({ request_id: this.beginKey || (this.beginKey = key()),
-        bean_id: this.data.beanId, mode, order_id: this.data.orderId, expected_revision:this.orderRevision || 0, recipe_id: this.recipe.id })
+        bean_id: this.data.beanId, mode:recordMode, order_id: this.data.orderId, expected_revision:this.orderRevision || 0, recipe_id: this.recipe.id,
+        ...(gear ? {...(gear.model ? {actual_setting:actual} : {actual_clicks:actual}),brewer_id:brewer} : {}) })
       if (this.closed) { await this.finish('needs_review', '页面离开，启动流程中断'); return }
       this.samples = []; this.events = []
       this.setData({ phase: 'running', brewId: this.active.id, readings: emptyReadings, result: '',
@@ -424,6 +485,7 @@ Page({
     if (this.closed) return
     if (event.type === 'disconnected') {
       this.attached = false
+      this.attachedDeviceId = null
       this.setData({ connected: false })
     }
     if (event.type === 'error') {
@@ -537,6 +599,7 @@ Page({
       (e.currentTarget.dataset.action === 'taste' ? '&taste=1' : '') })
   },
   another() {
+    if (this.grinderOrder && getCurrentPages().length >= 3) { wx.navigateBack({delta:2}); return }
     wx.redirectTo({ url: '/pages/studio/index' })
   },
 })

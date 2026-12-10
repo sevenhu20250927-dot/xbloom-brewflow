@@ -1,0 +1,352 @@
+const {test} = require('node:test')
+const assert = require('node:assert/strict')
+const store = require('../miniprogram/lib/store')
+const ble = require('../miniprogram/lib/ble')
+const protocol = require('../miniprogram/lib/protocol')
+const {tables} = require('../miniprogram/lib/local-store')
+
+let studio
+global.Page = definition => {studio = definition}
+require('../miniprogram/pages/studio/index')
+delete global.Page
+
+const beanId = 'fictional-bean'
+const orderId = 'pending-xbloom'
+const gear = {grinder_id:'mill-a',name:'模拟红轴磨',axle:'red_clix',clicks:42}
+const payload = {cupType:'xdripper',doseGrams:15,recipe:{grinderSize:50,rpm:90,grandWater:240,
+  pours:[{volume:240,temperature:92,flowRate:3,pattern:1,pausing:0,vibBefore:false,vibAfter:false}]}}
+const save = {request_id:'reviewed',mode:'c40',c40:gear,bean_id:beanId,title:'模拟配方',payload,
+  order_id:orderId,expected_order_revision:3}
+const start = {request_id:'cup-1',order_id:orderId,expected_revision:3,bean_id:beanId,recipe_id:'reviewed',
+  mode:'c40',actual_clicks:43,brewer_id:'mock-device'}
+
+// Use the real local store, including its serialized writes and bank switch.
+// Only the WeChat filesystem, identity, storage and device APIs are simulated.
+async function localLedger(t) {
+  const account = 'c'.repeat(64)
+  const prefix = 'coffee-private-v3-'+account
+  const records = Object.fromEntries(tables.map(name=>[name,[]]))
+  records.inventorySync = {account,versions:{},conflicts:[]}
+  records.beans.push({id:beanId,name:'虚构水洗豆',process:'水洗',total_grams:120,remaining_grams:90},
+    {id:'untouched-bean',name:'另一袋虚构豆',remaining_grams:27})
+  records.preferences.push({id:'1',person_id:1,name:'模拟品饮人',target_ratio:15,bypass_ml:10,recipe_prompt:'保留花香'})
+  for (const mode of ['xbloom','grind_own','manual']) {
+    records.orders.push({id:'o-'+mode,mode,bean_id:beanId,person_id:1,status:'completed'})
+    records.recipes.push({id:'r-'+mode,mode,bean_id:beanId,title:mode+' 历史配方',payload})
+    records.brews.push({id:'b-'+mode,mode,bean_id:beanId,person_id:1,order_id:'o-'+mode,recipe_id:'r-'+mode,
+      status:'completed',consumption_g:10,observations:{note:mode+' 历史观察'}})
+    records.feedback.push({id:'b-'+mode+'-p1',brew_id:'b-'+mode,bean_id:beanId,person_id:1,score:5,text:mode+' 旧品饮'})
+    records.experiences.push({id:'e-'+mode,brew_id:'b-'+mode,bean_id:beanId,text:mode+' 旧经验'})
+  }
+  records.orders.push({id:orderId,bean_id:beanId,mode:'xbloom',person_id:1,status:'ordered',revision:3,note:''})
+  const disk = new Map([['/mock/'+prefix+'-a.json',JSON.stringify(records)]])
+  const storage = new Map([[prefix+'-bank','a']])
+  global.getApp = ()=>({globalData:{}})
+  global.wx = {
+    env:{USER_DATA_PATH:'/mock'},
+    getFileSystemManager:()=>({readFileSync:path=>disk.get(path),writeFileSync:(path,bytes)=>disk.set(path,bytes)}),
+    getStorageInfoSync:()=>({keys:[...storage.keys()]}),
+    getStorageSync:k=>storage.get(k),setStorageSync:(k,v)=>storage.set(k,v),
+    cloud:{callFunction:async()=>({result:{privateVersion:2,account,legacyApproved:false}})}
+  }
+  t.after(()=>{delete global.wx;delete global.getApp})
+  // Subsequent actions are offline and cannot schedule a live stock sync.
+  await store.state()
+  delete wx.cloud
+  return ()=>JSON.parse(disk.get('/mock/'+prefix+'-'+storage.get(prefix+'-bank')+'.json'))
+}
+
+function assertOriginalRows(before,after,changed={}) {
+  for (const table of tables) {
+    for (const row of before[table]) {
+      const expected = {...row,...changed[table]?.[row.id]}
+      assert.deepEqual(after[table].find(r=>r.id===row.id),expected,table+'/'+row.id)
+    }
+  }
+}
+
+test('混合旧账本从 C40 制作台预览、审核、取消确认、开始到结算，逐条核对原记录',async t=>{
+  const read = await localLedger(t)
+  const before = read()
+  const studioPage = {...studio,data:structuredClone(studio.data),setData(patch){Object.assign(this.data,patch)}}
+  // onLoad starts reload asynchronously; await that exact refresh.
+  let loaded
+  studioPage.reload = function(){return loaded=studio.reload.call(this)}
+  const begin = t.mock.method(store,'beginBrew',store.beginBrew)
+  const load = t.mock.method(ble,'load',async()=>{})
+  const machineStart = t.mock.method(ble,'start',async()=>{})
+  studioPage.onLoad({entry:'c40',order_id:orderId,revision:'3',gear:encodeURIComponent(JSON.stringify(gear))})
+  await loaded
+  assert.equal(studioPage.data.orderId,orderId)
+  assert.deepEqual(studioPage.data.gear,gear)
+  assert.deepEqual(studioPage.data.savedRecipes,[])
+  await studioPage.generate()
+  assert.equal(studioPage.data.phase,'review',studioPage.data.error)
+  assert.deepEqual(read(),before)
+  await studioPage.accept()
+  assert.equal(studioPage.data.phase,'prepare',studioPage.data.error)
+  const reviewed = studioPage.recipe
+  assert.equal(reviewed.mode,'c40')
+  assert.deepEqual(reviewed.c40,gear)
+  const afterReview = read()
+  const {c40Records,...oldTables} = afterReview
+  assert.deepEqual(oldTables,before)
+  assert.deepEqual(c40Records,{recipes:[reviewed]})
+
+  let confirmed = false
+  wx.showModal = opts=>{
+    assert.match(opts.content,/42 格，实际 43 格/)
+    opts.success({confirm:confirmed})
+  }
+  studioPage.setData({connected:true,actualSetting:'43'})
+  studioPage.attachedDeviceId = 'mock-device'
+  await studioPage.startCup()
+  assert.equal(begin.mock.callCount(),0)
+  assert.equal(load.mock.callCount(),0)
+  assert.equal(machineStart.mock.callCount(),0)
+  assert.deepEqual(read(),afterReview)
+  confirmed = true
+  await studioPage.startCup()
+  assert.equal(studioPage.data.phase,'running',studioPage.data.error)
+  const brew = studioPage.active
+  assert.deepEqual([brew.mode,brew.order_id,brew.recipe_id,brew.actual_clicks,brew.brewer_id],['c40',orderId,reviewed.id,43,'mock-device'])
+  assert.equal(begin.mock.callCount(),1)
+  assert.equal(load.mock.callCount(),1)
+  assert.deepEqual(load.mock.calls[0].arguments,[reviewed.payload,'grind_own'])
+  assert.equal(machineStart.mock.callCount(),1)
+  assert.equal(new DataView(protocol.frames(...load.mock.calls[0].arguments)[2]).getUint16(3,true),8004)
+  assertOriginalRows(before,read(),{orders:{[orderId]:{status:'brewing',brew_id:brew.id}}})
+
+  const settle = {id:brew.id,status:'completed',consumption_g:15,observations:{note:'模拟人工核对'}}
+  await store.finishBrew(settle)
+  const finished = read()
+  assertOriginalRows(before,finished,{orders:{[orderId]:{status:'completed',brew_id:brew.id}},
+    beans:{[beanId]:{remaining_grams:75,updated_at:finished.beans.find(b=>b.id===beanId).updated_at}}})
+  await store.finishBrew(settle)
+  await assert.rejects(store.finishBrew({...settle,consumption_g:16}),/已结算/)
+  assert.deepEqual(read(),finished)
+  await store.saveFeedback({brew_id:brew.id,person_id:1,expected_revision:0,concentration:'just',verdict:'good',
+    defects:[],defect_detail:{},note:'C40 模拟品饮'})
+  await store.saveExperience({brew_id:brew.id,text:'C40 模拟经验'})
+  const raw = read()
+  const view = await store.state()
+  assert.equal(view.c40_supported,true)
+  for (const kind of ['recipes','brews','feedback','experiences']) {
+    assert.deepEqual(raw[kind],before[kind],kind+' 旧版可见数组')
+    assert.equal(raw.c40Records[kind].length,1)
+    assert.ok(view[kind].some(row=>row.id===raw.c40Records[kind][0].id))
+  }
+})
+
+test('同一订单并发接单只能建立一杯，重试须匹配原配方、实际格数及设备',async t=>{
+  const read = await localLedger(t)
+  const recipe = await store.saveRecipe(save)
+  assert.deepEqual(await store.saveRecipe({...save,c40:{...gear}}),recipe)
+  for (const change of [{grinder_id:'mill-b'},{name:'另一把磨'},{axle:'standard'},{clicks:41}]) {
+    await assert.rejects(store.saveRecipe({...save,c40:{...gear,...change}}),/请求编号/)
+  }
+  const afterSave = read()
+  await assert.rejects(store.beginBrew({...start,expected_revision:2}),/订单已修改/)
+  await assert.rejects(store.beginBrew({...start,order_id:null}),/关联当杯订单/)
+  await assert.rejects(store.beginBrew({...start,recipe_id:'r-grind_own'}),/配方/)
+  assert.deepEqual(read(),afterSave)
+  const attempts = [start,{...start,request_id:'cup-2'}]
+  const results = await Promise.allSettled(attempts.map(params=>store.beginBrew(params)))
+  assert.deepEqual(results.map(r=>r.status).sort(),['fulfilled','rejected'])
+  const winner = results.find(r=>r.status==='fulfilled').value
+  assert.match(results.find(r=>r.status==='rejected').reason.message,/已开始制作/)
+  const afterStart = read()
+  assert.equal(afterStart.c40Records.brews.filter(b=>b.order_id===orderId).length,1)
+  await assert.rejects(store.beginBrew({request_id:'from-old-entry',order_id:orderId,expected_revision:3,
+    bean_id:beanId,recipe_id:'r-xbloom',mode:'xbloom'}),/已开始制作/)
+  const retry = attempts.find(p=>p.request_id===winner.id)
+  assert.deepEqual(await store.beginBrew(retry),winner)
+  for (const change of [{actual_clicks:44},{brewer_id:'different-device'}]) {
+    await assert.rejects(store.beginBrew({...retry,...change}),/请求编号/)
+  }
+  assert.deepEqual(read(),afterStart)
+})
+
+test('审核中的 C40 订单被编辑或取消，旧草稿均不能保存磨具或配方',async t=>{
+  const read = await localLedger(t)
+  await store.updateOrder({id:orderId,expected_revision:3,bean_id:beanId,mode:'manual',person_id:1,note:'改为手冲'})
+  const edited = read()
+  await assert.rejects(store.saveRecipe(save),/订单已变化/)
+  assert.deepEqual(read(),edited)
+  await store.cancelOrder({id:orderId,expected_revision:4})
+  const cancelled = read()
+  await assert.rejects(store.saveRecipe({...save,expected_order_revision:4}),/订单已变化/)
+  assert.deepEqual(read(),cancelled)
+})
+
+test('C40 输入缺失或刻度无效、旧入口混入新字段时，原账本保持一致',async t=>{
+  const read = await localLedger(t)
+  const before = read()
+  for (const invalid of [null,{...gear,grinder_id:' '},{...gear,name:''},{...gear,name:'甲'.repeat(41)},
+    {...gear,axle:'guess'},{...gear,clicks:1.5},{...gear,clicks:0},{...gear,clicks:Number.MAX_SAFE_INTEGER+1}]) {
+    await assert.rejects(store.saveRecipe({...save,c40:invalid}))
+  }
+  for (const mode of ['xbloom','grind_own','manual']) {
+    await assert.rejects(store.saveRecipe({...save,mode}),/C40/)
+    await assert.rejects(store.beginBrew({...start,mode,recipe_id:'r-'+mode}),/C40/)
+  }
+  await assert.rejects(store.createOrder({person_id:1,bean_id:beanId,mode:'c40',request_id:'invalid'}),/制作方式/)
+  await assert.rejects(store.updateOrder({id:orderId,expected_revision:3,bean_id:beanId,person_id:1,mode:'c40'}),/制作方式/)
+  for (const patch of [{brewer_id:''},{actual_clicks:null},{actual_clicks:'43'},{actual_clicks:0},{actual_clicks:42.5}]) {
+    await assert.rejects(store.beginBrew({...start,...patch}),/格数|连接/)
+  }
+  assert.deepEqual(read(),before)
+})
+
+test('旧共享云拒绝 C40 审核和开始后，客户端报告升级且不重发旧操作',async t=>{
+  const actions = []
+  global.getApp = ()=>({globalData:{cloudEnv:'offline-fixture'}})
+  global.wx = {cloud:{callFunction:async req=>{
+    actions.push(req.data.action)
+    return {result:{ok:false,message:'未知操作'}}
+  }}}
+  t.after(()=>{delete global.getApp;delete global.wx})
+  await assert.rejects(store.saveRecipe(save),/更新 coffee 云函数/)
+  await assert.rejects(store.beginBrew(start),/更新 coffee 云函数/)
+  assert.deepEqual(actions,['v2-c40/saveRecipe','v2-c40/beginBrew'])
+})
+
+test('实际共享 coffee 云函数按客户端能力读取记录，旧来客和旧制作人都看不到 C40 杯',async t=>{
+  const read = await localLedger(t)
+  const documents = new Map()
+  for (const [kind,rows] of Object.entries(read())) {
+    if (!Array.isArray(rows)) continue
+    for (const row of rows) documents.set(kind+'-'+row.id,{kind,...row})
+  }
+  const collection = {
+    doc:id=>({get:async()=>({data:documents.get(id)}),set:async({data})=>documents.set(id,data)}),
+    where:({kind})=>({orderBy:()=>({limit:()=>({get:async()=>({
+      data:[...documents.values()].filter(row=>row.kind===kind)
+    })})})})
+  }
+  const database = {collection:()=>collection,runTransaction:fn=>fn(database)}
+  let owner = 'operator'
+  const sdk = {init(){},database:()=>database,getWXContext:()=>({OPENID:owner})}
+  const api = {}
+  require('node:vm').runInNewContext(require('node:fs').readFileSync(require.resolve('../cloudfunctions/coffee'),'utf8'),{
+    exports:api,Buffer,process:{env:{COFFEE_OPERATOR_OPENID:'operator',COFFEE_GUEST_OPENID:'guest'}},
+    require:name=>name==='wx-server-sdk'?sdk:name==='crypto'?require('node:crypto'):require('../cloudfunctions/coffee/domain')
+  })
+  const call = (action,data,modern=true)=>api.main({action,data,...(modern?{record_view:'c40',external_grinders:modern==='all'}:{})})
+  async function ok(action,data,modern) {
+    const reply = await call(action,data,modern)
+    assert.ok(reply.ok,reply.message)
+    return reply.data
+  }
+  const before = await ok('state',{},false)
+  await ok('v2-c40/saveRecipe',save)
+  await ok('v2-c40/beginBrew',start)
+  await ok('finishBrew',{id:start.request_id,status:'completed',consumption_g:15})
+  await ok('v2/saveFeedback',{brew_id:start.request_id,person_id:1,expected_revision:0,concentration:'just',
+    verdict:'good',defects:[],defect_detail:{}})
+  await ok('saveExperience',{brew_id:start.request_id,text:'C40 模拟经验'})
+  const old = await ok('state',{},false)
+  const current = await ok('state',{})
+  assert.equal(old.c40_supported,undefined)
+  assert.equal(current.c40_supported,true)
+  for (const kind of ['recipes','brews','feedback','experiences']) {
+    assert.deepEqual(old[kind],before[kind])
+    assert.equal(current[kind].length,old[kind].length+1)
+    assert.equal([...documents.values()].filter(row=>row.kind==='c40_'+kind).length,1)
+  }
+  assert.equal(old.beans.find(b=>b.id===beanId).remaining_grams,75)
+  assert.equal((await ok('brewDetail',{id:start.request_id})).actual_clicks,43)
+  assert.equal((await call('brewDetail',{id:start.request_id},false)).ok,false)
+  const order2=await ok('createOrder',{request_id:'guest-zp6',person_id:2,bean_id:beanId,mode:'xbloom'})
+  const ext={mode:'external',grinder:{model:'zp6',grinder_id:'other-mill',name:'ZP6',setting:'4.0'},
+    bean_id:beanId,order_id:order2.id,expected_order_revision:order2.revision||0,request_id:'dial-r',payload,title:'虚构配方'}
+  await ok('v2-external/saveRecipe',ext,'all')
+  await ok('v2-external/beginBrew',{bean_id:beanId,order_id:order2.id,expected_revision:order2.revision||0,
+    mode:'external',actual_setting:'4.3',brewer_id:'demo-unit',recipe_id:'dial-r',request_id:'dial-b'},'all')
+  await ok('finishBrew',{id:'dial-b',status:'completed',consumption_g:15},'all')
+  assert.equal((await call('brewDetail',{id:'dial-b'},true)).ok,false)
+  assert.equal((await call('brewDetail',{id:'dial-b'},false)).ok,false)
+  owner = 'guest'
+  const guestCup=await ok('brewDetail',{id:'dial-b'},'all')
+  assert.equal(guestCup.tasting_grind,'ZP6 · 实际 4.3')
+  assert.equal(guestCup.brewer_id,undefined)
+  assert.equal((await call('brewDetail',{id:start.request_id},'all')).ok,false)
+  await ok('v2/saveFeedback',{brew_id:'dial-b',person_id:2,expected_revision:0,concentration:'just',verdict:'good',
+    defects:[],defect_detail:{}},'all')
+  assert.equal((await ok('state',{},'all')).feedback[0].brew_id,'dial-b')
+  assert.ok(!(await ok('state',{},true)).feedback.some(row=>row.brew_id==='dial-b'))
+  assert.equal((await ok('state',{})).c40_supported,true)
+  assert.equal((await ok('state',{},false)).c40_supported,undefined)
+  assert.equal((await call('brewDetail',{id:start.request_id},false)).ok,false)
+})
+
+for (const [model,name,setting,used] of [['zp6','ZP6','4.5','4.7'],['df64_lsv3','DF64 + LSV3','52','51.5']]) {
+  test(name+' 从选磨、拟方到两人品饮，实际刻度归同一杯并与旧账隔离',async t=>{
+    const read=await localLedger(t)
+    const before=read()
+    let picker
+    global.Page=d=>{picker=d}
+    delete require.cache[require.resolve('../miniprogram/pages/c40/index')]
+    require('../miniprogram/pages/c40/index')
+    delete global.Page
+    const page=spec=>({...spec,data:structuredClone(spec.data),setData(p){Object.assign(this.data,p)}})
+    const select=page(picker)
+    select.onLoad({order_id:orderId,revision:'3'})
+    await select.onShow()
+    assert.deepEqual(select.data.models.map(m=>m.id),['c40','zp6','df64_lsv3'])
+    select.chooseModel({currentTarget:{dataset:{model}}})
+    select.typeSetting({detail:{value:setting}})
+    let url
+    wx.navigateTo=opts=>{url=opts.url}
+    await select.continueToStudio()
+    const query=Object.fromEntries(new URL('https://fixture.test'+url).searchParams)
+    const pg=page(studio)
+    let reload
+    pg.reload=function(){return reload=studio.reload.call(this)}
+    pg.onLoad(query)
+    await reload
+    assert.equal(pg.data.orderId,orderId)
+    assert.equal(pg.data.gear.model,model)
+    assert.deepEqual(read(),before)
+    await pg.generate()
+    const contract=require('../miniprogram/lib/plan-contract')
+    const request=contract.prepare({bean:pg.snapshot.beans[0],mode:'grind_own',dose:15,goal:'',person_id:1,
+      grinder:{model,setting,grinder_id:'private-id',name:'private-name'}}).context.request
+    assert.deepEqual(request.grinder,{model,setting})
+    assert.equal(pg.data.phase,'review',pg.data.error)
+    await pg.accept()
+    assert.equal(pg.data.phase,'prepare',pg.data.error)
+    const recipe=pg.recipe
+    assert.deepEqual(recipe.grinder,{model,grinder_id:'primary-'+model,name,setting})
+    wx.showModal=opts=>{assert.ok(opts.content.includes(name+' 计划 '+setting+'，实际 '+used));opts.success({confirm:true})}
+    const load=t.mock.method(ble,'load',async()=>{})
+    t.mock.method(ble,'start',async()=>{})
+    pg.attachedDeviceId='fake-brewer'
+    pg.setData({connected:true,actualSetting:used})
+    await pg.startCup()
+    assert.equal(pg.data.phase,'running',pg.data.error)
+    assert.equal(load.mock.calls[0].arguments[1],'grind_own')
+    const id=pg.active.id
+    await store.finishBrew({id,status:'completed',consumption_g:15,observations:{}})
+    for (const person_id of [1,2]) await store.saveFeedback({brew_id:id,person_id,expected_revision:0,
+      concentration:'just',verdict:'good',note:'模拟品饮'+person_id,defects:[],defect_detail:{}})
+    const after=read()
+    assert.deepEqual(after.recipes,before.recipes)
+    assert.deepEqual(after.brews,before.brews)
+    assert.deepEqual(after.feedback,before.feedback)
+    assert.equal(after.externalRecords.feedback.length,2)
+    assert.ok(after.externalRecords.feedback.every(row=>row.brew_id===id))
+    const brew=await store.brewDetail({id})
+    assert.equal(brew.actual_setting,used)
+    assert.equal(brew.recipe_id,recipe.id)
+    assert.equal(require('../miniprogram/lib/local-store').tastingGrind(brew,recipe),name+' · 实际 '+used)
+    const rows=await store.state()
+    const earlier=require('../miniprogram/lib/plan-contract').planningHistory(beanId,1,rows)
+    assert.ok(!earlier.brews.some(b=>b.id===id))
+    const next=await store.createOrder({request_id:'second-order',bean_id:beanId,person_id:2,mode:'xbloom'})
+    select.onLoad({order_id:next.id,revision:String(next.revision || 0)})
+    await select.reload()
+    assert.equal(select.data.grinders[0].id,recipe.grinder.grinder_id)
+    assert.equal(after.beans.find(b=>b.id===beanId).remaining_grams,75)
+  })
+}

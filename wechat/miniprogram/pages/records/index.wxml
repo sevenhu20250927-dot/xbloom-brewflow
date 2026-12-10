@@ -27,6 +27,7 @@
         <view class="heading">品饮记录</view>
         <button wx:if="{{!tasteOpen && !archived}}" class="taste-action" bindtap="openTaste">{{tasteWords.length ? '编辑' : (olderTaste ? '补充品饮' : '写品饮')}}</button>
       </view>
+      <view wx:if="{{detail.tastingGrind}}" class="sub">{{detail.tastingGrind}}</view>
       <picker wx:if="{{isOperator}}" range="{{people}}" value="{{personIndex}}" range-key="name" bindchange="choosePerson" disabled="{{!!busy}}"><view class="taste-person">{{people[personIndex].name}} 的记录 ›</view></picker>
       <view wx:else class="taste-person">{{people[personIndex].name}} 的记录</view>
       <block wx:if="{{tasteOpen}}">
@@ -80,6 +81,7 @@
       <view wx:if="{{recipe.title}}" class="recipe-name">{{recipe.title}}</view>
       <view class="recipe-summary"><text wx:if="{{recipe.skeleton}}">骨架 {{recipe.skeleton}} · </text>粉量 {{recipe.payload.doseGrams}} g · 过粉水 {{recipe.payload.recipe.grandWater}} ml</view>
       <view wx:if="{{recipe.mode === 'xbloom'}}" class="sub">研磨 {{recipe.payload.recipe.grinderSize}} 档 · {{recipe.payload.recipe.rpm}} RPM</view>
+      <view wx:if="{{detail.plannedGrind}}" class="sub">{{detail.plannedGrind}}</view>
       <view wx:if="{{detail.dripper}}" class="sub">{{detail.dripper}}</view>
       <view wx:if="{{recipe.payload}}" class="pour-list">
         <view wx:if="{{recipe.payload.recipe.pours.length}}" class="pour-row pour-labels"><text>段</text><text>水量</text><text>水温</text><text>流速</text><text>驻留</text></view>

@@ -1,0 +1,5 @@
+.choice {display:flex;align-items:center;gap:12rpx;padding:12rpx 0}
+.axles {display:flex;flex-wrap:wrap;gap:12rpx 32rpx}
+
+.model-list {display:flex;flex-wrap:wrap;gap:12rpx;margin:20rpx 0}
+.model-list button {margin:0;padding:14rpx 22rpx;font-size:27rpx}

@@ -1,8 +1,10 @@
 const {requestId} = require('./store')
+const mills = require('./grinders')
 const {frames} = require('./protocol')
 
 const personal = require('./personal-deepseek')
 const contract = require('./plan-contract')
+const {requestedSkeleton,matchesSkeleton} = require('./skeleton-selection')
 const {bypassVolume} = require('./bypass-preference')
 const beanFields = ['id','name','roaster','origin','process','flavor','roast_date','variety','roast_level','ag_color','ag_estimated','ag_source','storage_state']
 async function personalResult(input) {
@@ -18,9 +20,9 @@ function project(record, keys) {
   for (const key of keys) if (record[key] !== undefined) result[key] = record[key]
   return result
 }
-async function deepseek(input) {
+async function deepseek(input,state) {
   const env = getApp().globalData.cloudEnv
-  if (!env || !wx.cloud) throw Error('请在「AI 设置」保存个人 DeepSeek API Key，或选用本地规则。')
+  if (state.viewer?.scope==='local' || !env || !wx.cloud) throw Error('请在「AI 设置」保存个人 DeepSeek API Key，或选用本地规则。')
   const id = requestId()
   const call = async data => {
     const reply = await wx.cloud.callFunction({name:'plan',config:{env},data})
@@ -30,7 +32,9 @@ async function deepseek(input) {
   let reached = false
   // A client timeout may occur while the already-claimed inference is still running.
   const pref=input.preference || {}
-  const version=pref.recipe_prompt || pref.bypass_percent!=null || (pref.bypass_ml && pref.bypass_ml!==10) ? 'v2-pref' : 'v2'
+  // Guests see only their own orders. Only the workspace can advertise C40 support.
+  const requiresC40=!!input.c40 || input.task==='recommendation' && state.c40_supported===true
+  const version=input.grinder ? 'v2-external' : requiresC40 ? 'v2-c40' : pref.recipe_prompt || pref.bypass_percent!=null || (pref.bypass_ml && pref.bypass_ml!==10) ? 'v2-pref' : 'v2'
   call({action:version+'/submit',request_id:id,input}).then(reply=>{ submitted = reply },()=>{})
   const start = Date.now()
   while (Date.now() - start < 325000) {
@@ -61,6 +65,14 @@ function rule(input) {
   const target=(revision?revision.note:goal).trim()
   const adjusts={'更甜':['grind',-1],'更干净':['grind',1],'减少苦':['temperature',-1],'更浓':['water',-1],'更清爽':['water',1]}
   let draft=payload, adjustmentNotice=''
+  if (plan.structureRequest) {
+    for (const part of target.split(/[。！!；;，,\n]/).map(s=>s.trim()).filter(Boolean)) {
+      if (requestedSkeleton(part)===plan.structureRequest || /^(其他|其它|其余)(参数)?(保持)?不变$/.test(part)) continue
+      const excluded=/^(?:不要|而?不是)\s*([四4五5])\s*段$/.exec(part)
+      if (excluded && payload.recipe.pours.length !== (/[四4]/.test(excluded[1]) ? 4 : 5)) continue
+      throw Error('本地规则可单独换骨架。要同时调整其他参数，请选择 DeepSeek。')
+    }
+  }
   if (!['','保持','保持当前','保持当前参数','1:14','1:15','1:16','1:17','冰冲','冰饮','陈豆方案','老豆方案'].includes(target) && !adjusts[target] &&
       !plan.structureRequest && !plan.decision?.candidates.some(c=>c.source==='request')) {
     throw Error('本地规则支持保持、更甜、更干净、减少苦、更浓、更清爽或指定 1:14–1:17。自由描述可选 DeepSeek。')
@@ -77,6 +89,8 @@ function rule(input) {
         const bypass=plan.useProfileBypass ? bypassVolume(plan.preference,executableWater(dose,next)) : payload.bypassMl||0
         draft=resize(payload,dose,next,bypass)
       }
+    } else if (axis==='grind' && (input.c40 || input.grinder)) {
+      adjustmentNotice='本杯沿用手动研磨度 '+mills.planned(input.grinder || input.c40)+'。'
     } else adjustmentNotice=adjustOne(payload,{axis,delta},mode) || ''
   }
   frames(draft)
@@ -91,15 +105,21 @@ async function plan(options) {
   const {bean,dose,mode,goal,state,person_id,currentDraft,note} = options
   const pref=contract.personalPreference(state.preferences.find(p=>String(p.person_id)===String(person_id)),person_id,options.useAI)
   const input = {bean,dose,mode,goal,person_id,person_name:(state.people.find(p=>p.id===person_id)||{}).name,
-    ...contract.planningHistory(bean.id,person_id,state),preference:{...pref,person_id},
+    ...(options.c40 ? {c40:project(options.c40,['axle','clicks'])}:{}),
+    ...(options.grinder ? {grinder:mills.checkDialGear(options.grinder)} : {}),
+    ...contract.planningHistory(bean.id,person_id,state,options.c40 || options.grinder),preference:{...pref,person_id},
     revision:currentDraft ? {current_payload:currentDraft.payload,skeleton:currentDraft.skeleton,note} : null}
   if (!options.useAI) return rule(input)
   input.bean=project(bean,beanFields)
   let draft
   if (personal.configured()) {
     draft = await personalResult(input)
-  } else draft = await deepseek(input)
+  } else draft = await deepseek(input,state)
   frames(draft.payload)
+  const target = currentDraft && requestedSkeleton(note)
+  if (target && !matchesSkeleton(target,draft.skeleton,draft.payload)) {
+    throw Error('本次要求骨架 '+target+'，返回的配方为'+(draft.skeleton ? '骨架 '+draft.skeleton : '未标注骨架')+'、'+draft.payload.recipe.pours.length+' 段注水，请重新拟方。')
+  }
   if (draft.payload.doseGrams !== dose) throw Error('本杯粉量与审核条件不一致')
   return draft
 }
@@ -109,11 +129,12 @@ function menuPreference(row) {
   return Object.keys(pref).length ? pref : null
 }
 async function recommend({state,person_id}) {
-  if (!personal.configured()) return deepseek({task:'recommendation',person_id})
+  if (!personal.configured()) return deepseek({task:'recommendation',person_id},state)
+  const c40Cups=new Set((state.brews||[]).filter(b=>['c40','external'].includes(b.mode)).map(b=>b.id))
   const candidates = state.beans.filter(b => b.remaining_grams >= 8).map(b => project(b,beanFields))
   if (!candidates.length) return {items:[]}
   const preference = state.preferences.find(p => p.person_id === person_id)
   return personalResult({task:'recommendation',person_id,candidates,preference:menuPreference(preference),
-    feedback:state.feedback.filter(f => f.person_id === person_id).map(f => project(f,contract.reviewFields))})
+    feedback:state.feedback.filter(f => f.person_id === person_id && !c40Cups.has(f.brew_id)).map(f => project(f,contract.reviewFields))})
 }
 module.exports = {plan,recommend}

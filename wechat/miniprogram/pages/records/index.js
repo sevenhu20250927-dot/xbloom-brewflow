@@ -1,3 +1,5 @@
+const mills = require('../../lib/grinders')
+const {tastingGrind} = require('../../lib/local-store')
 const store = require('../../lib/store')
 const {choices,scenarios,validateFeedback} = require('../../lib/cup-feedback')
 const options = labels => Object.entries(labels).map(([value,label])=>({value,label}))
@@ -19,7 +21,7 @@ function describeTaste(form) {
 }
 
 const labels = { brewing: '制作中', completed: '已完成', failed: '制作失败', needs_review: '待现场核对' }
-const modes = { xbloom: 'xBloom 全机器', grind_own: '自行研磨＋xBloom', manual: '全手冲' }
+const modes = { xbloom: 'xBloom 全机器', grind_own: '自行研磨＋xBloom', c40: 'C40 自研磨＋xBloom', external:'自研磨＋xBloom', manual: '全手冲' }
 const same = (a,b) => a != null && b != null && String(a) === String(b)
 const get = (rows,id) => rows.find(row => same(row.id,id))
 const errorText = err => err && (err.message || err.errMsg) || String(err)
@@ -85,8 +87,11 @@ Page({
       const people = state.people.filter(p => !p.archived || same(p.id,personId) || state.feedback.some(f => same(f.person_id,p.id) && same(f.brew_id,id)))
       const personIndex = Math.max(0,people.findIndex(p => same(p.id,personId)))
       const experiences = state.experiences.filter(x => same(x.brew_id, id))
+      const gear = mills.gearOf(recipe)
       const summary = { id:detail.id, bean:get(state.beans,detail.bean_id)?.name || '咖啡', when:timeLabel(detail.created_at),
         status:labels[detail.status] || detail.status, mode:modes[detail.mode] || detail.mode,
+        tastingGrind:detail.tasting_grind || tastingGrind(detail,recipe),
+        plannedGrind:gear ? mills.description(gear)+' · 计划 '+mills.planned(gear) : '',
         canReconcile:['brewing','needs_review'].includes(detail.status),
         consumption:detail.consumption_g == null ? '未记录' : detail.consumption_g + ' g',
         note:obs.note || '', dripper:obs.dripper || '', completion:obs.machine_completion === 'program_ended' ?
@@ -123,7 +128,14 @@ Page({
     const previous = this.snapshot.feedback.find(f => same(f.brew_id,this.data.detail?.id) && same(f.person_id,person?.id))
     const cup = get(this.snapshot.brews,this.data.detail?.id)
     const time = row => new Date(row?.finished_at || row?.created_at || '').getTime()
-    const earlier = this.snapshot.brews.filter(b => same(b.bean_id,cup?.bean_id) && b.mode === cup?.mode &&
+    const sameSetup = b => {
+      if (!['external','c40'].includes(cup?.mode)) return true
+      const gear = mills.gearOf(this.data.recipe)
+      const previousGear = mills.gearOf(get(this.snapshot.recipes,b.recipe_id))
+      return !!gear && !!previousGear && previousGear.model === gear.model && previousGear.grinder_id === gear.grinder_id && previousGear.axle === gear.axle &&
+        !!cup.brewer_id && b.brewer_id === cup.brewer_id
+    }
+    const earlier = this.snapshot.brews.filter(b => same(b.bean_id,cup?.bean_id) && b.mode === cup?.mode && sameSetup(b) &&
       b.status === 'completed' && time(b)<time(cup)).sort((a,b)=>time(b)-time(a))
     const byBrew = new Map(this.snapshot.feedback.filter(f=>same(f.person_id,person?.id)).map(f=>[String(f.brew_id),f]))
     const previousTasting = earlier.find(b=>same(b.person_id,person?.id) || byBrew.has(String(b.id)))

@@ -11,7 +11,7 @@ function emptyState() {
 function requestId() {
   return Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,12)
 }
-function localCall(identity, action, data) {
+async function localCall(identity, action, data) {
   const {account,legacyApproved} = identity
   const fs = wx.getFileSystemManager()
   const localViewer = {scope:'local',role:'operator',person_id:1,account}
@@ -42,25 +42,39 @@ function localCall(identity, action, data) {
   if (identity.cloudLedger && inventoryEdit && !records.inventorySync.cloudReady) {
     throw Error('首次使用云端豆库需要联网，请打开豆库完成同步。')
   }
-  const db = {
+  // Legacy versions preserve unknown top-level keys when switching banks.
+  // Keep all four C40 tables inside the same atomic write as beans and orders.
+  function rows(key,write=false) {
+    let group = records
+    if (key.startsWith('c40_') || key.startsWith('external_')) {
+      const [kind,table] = key.split('_')
+      const bucket = kind+'Records'
+      if (!records[bucket] && write) records[bucket] = {}
+      group = records[bucket]
+      key = table
+    }
+    if (write && !group[key]) group[key] = []
+    return group?.[key] || []
+  }
+  const db = domain.withC40({
     newId:requestId,
-    all: key => records[key] || [],
-    get: (key,id) => (records[key] || []).find(record => record.id === id),
+    all: key => rows(key),
+    get: (key,id) => rows(key).find(record => record.id === id),
     put: (key,record) => {
-      if (!records[key]) records[key] = []
-      const index = records[key].findIndex(item => item.id === record.id)
+      const table = rows(key,true)
+      const index = table.findIndex(item => item.id === record.id)
       if (identity.cloudLedger && key==='beans' && inventoryEdit) {
         const meta=records.inventorySync
         if (meta.conflicts?.some(row=>row.id===record.id)) throw Error('请先在豆库核对这袋豆的待同步记录')
         const op=action==='finishBrew' ? 'wx-brew-'+data.id : 'wx-'+requestId()
         if (!meta.pending) meta.pending=[]
-        meta.pending.push(beanChange(records[key][index],record,action,op))
+        meta.pending.push(beanChange(table[index],record,action,op))
       }
-      if (index < 0) records[key].push(record)
-      else records[key][index] = record
+      if (index < 0) table.push(record)
+      else table[index] = record
       return record
     }
-  }
+  },true)
   function persist() {
     const next = active === 'a' ? 'b' : 'a'
     fs.writeFileSync(path(next),JSON.stringify(records),'utf8')
@@ -80,7 +94,7 @@ function localCall(identity, action, data) {
   }
   if (action === 'state') return domain.state(db,localViewer)
   if (action === 'brewDetail') {
-    const b = db.get('brews', data.id)
+    const b = await db.get('brews', data.id)
     if (!b) throw new Error('本杯记录不存在')
     // Existing trace pointers live in account-isolated WeChat Storage.
     for (const stream of ['samples','events']) {
@@ -132,7 +146,7 @@ function queuedLocal(identity,action,data) {
 }
 async function cloudCall(env, action, data) {
   async function send(name, params) {
-    const response = await wx.cloud.callFunction({name:'coffee',config:{env},data:{action:name,data:params}})
+    const response = await wx.cloud.callFunction({name:'coffee',config:{env},data:{action:name,data:params,record_view:'c40',external_grinders:true}})
     if (!response.result || !response.result.ok) throw new Error(response.result && response.result.message || '云端未返回有效结果')
     return response.result.data
   }
@@ -167,10 +181,12 @@ async function cloudCall(env, action, data) {
   }
   // Older shared workspaces accept the old preference write and silently discard
   // its new fields. A distinct operation lets both versions reject unsafe writes.
-  if (['savePreference','createProfile','saveFeedback','saveRecipe','saveBean','importBean'].includes(action)) {
+  const c40Write = ['c40','external'].includes(data.mode) && ['saveRecipe','beginBrew'].includes(action)
+  if (c40Write || ['savePreference','createProfile','saveFeedback','saveRecipe','saveBean','importBean'].includes(action)) {
     const customPreference=data.recipe_prompt!==undefined || data.bypass_percent!==undefined ||
       (data.bypass_ml!==undefined && ![0,10].includes(data.bypass_ml))
-    try { return await send((customPreference?'v2-pref/':'v2/')+action,data) } catch (err) {
+    const prefix = c40Write ? 'v2-'+data.mode+'/' : customPreference ? 'v2-pref/' : 'v2/'
+    try { return await send(prefix+action,data) } catch (err) {
       if (err.message === '未知操作') throw Error('共享工作室需要更新 coffee 云函数后才能保存这次修改。')
       throw err
     }

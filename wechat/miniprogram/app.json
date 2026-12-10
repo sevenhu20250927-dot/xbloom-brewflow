@@ -4,6 +4,7 @@
     "pages/menu/index",
     "pages/order-history/index",
     "pages/studio/index",
+    "pages/c40/index",
     "pages/ble-diagnostics/index",
     "pages/records/index",
     "pages/inventory/index",

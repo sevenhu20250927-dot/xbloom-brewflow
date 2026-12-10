@@ -88,12 +88,13 @@ function pick(row,keys) {
   keys.forEach(key => { if (row[key] !== undefined) out[key] = row[key] })
   return out
 }
-async function findAll(filter) {
+async function findAll(filter,fields) {
   let after = null
   const result = []
   for (;;) {
     const query = after ? Object.assign({},filter,{_id:database.command.gt(after)}) : filter
-    const {data} = await jobs.where(query).orderBy('_id','asc').limit(100).get()
+    const page = jobs.where(query).orderBy('_id','asc').limit(100)
+    const {data} = await (fields ? page.field(fields) : page).get()
     result.push(...data)
     if (data.length < 100) return result
     after = data[data.length-1]._id
@@ -109,12 +110,16 @@ async function recommendationInput(personId) {
   if (pref.data?.archived || (typeof personId === 'string' && !pref.data)) throw Error('当前用户档案不可用')
   const {reviewFields,personalPreference}=require('./generated/plan-contract')
   const preference=personalPreference(pref.data,personId)
+  // A brew exists before its review. Read these IDs after the reviews so a new cup
+  // cannot appear between the exclusion scan and the feedback scan.
+  const c40Brews=reviews.length ? await findAll({kind:'brews',mode:'c40'},{_id:true,id:true}) : []
+  const c40Cups=new Set(c40Brews.map(b=>b.id))
   return {
     task:'recommendation',person_id:personId,
     candidates:beans.filter(b => b.remaining_grams >= 8).map(b => pick(b,[
       'id','name','roaster','origin','process','flavor','variety','roast_level','ag_color','ag_estimated','ag_source','remaining_grams'
     ])),
-    feedback:reviews.map(f => pick(f,reviewFields)),
+    feedback:reviews.filter(f=>!c40Cups.has(f.brew_id)).map(f => pick(f,reviewFields)),
     preference:Object.keys(preference).length ? preference : null
   }
 }
@@ -124,7 +129,7 @@ exports.main = async event => {
   const owner = !identity ? null : identity === process.env.COFFEE_OPERATOR_OPENID ? 1 :
     identity === process.env.COFFEE_GUEST_OPENID ? 2 : null
   if (!owner) return {ok:false,message:'当前微信用户尚未获准访问此工作室'}
-  const versioned=/^(v2|v2-pref)\/(submit|status)$/.exec(event.action)
+  const versioned=/^(v2|v2-pref|v2-c40|v2-external)\/(submit|status)$/.exec(event.action)
   const submit = event.action === 'submit' || versioned?.[2]==='submit'
   const id = submit ? event.request_id : event.id
   if ((!submit && event.action !== 'status' && !versioned) || typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(id)) {

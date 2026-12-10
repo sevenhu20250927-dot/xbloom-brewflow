@@ -2,7 +2,6 @@ const {test} = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const store = require('../miniprogram/lib/store')
-const protocol = require('../miniprogram/lib/protocol')
 
 let template
 global.Page = page => { template = page }
@@ -22,35 +21,142 @@ function queue(){
   return p
 }
 
-test('队列可直接选自磨，保存订单再筛选配方，接单仅进入设置',async t=>{
+test('同一审核页收起长引用，输入换骨架后直接出五段新草稿',async t=>{
   const p=queue()
-  const change=t.mock.method(store,'updateOrder',async fields=>{
-    assert.deepEqual(fields,{id:fictional.id,expected_revision:4,person_id:1,bean_id:'b',mode:'grind_own',note:'花香'})
-    return {...fictional,mode:fields.mode,revision:5}
+  const contract=require('../miniprogram/lib/plan-contract')
+  const {baseline}=require('../miniprogram/lib/knowledge-edition')
+  const personal=require('../miniprogram/lib/personal-deepseek')
+  const bean=p.snapshot.beans[0]
+  const saved={id:'r',bean_id:bean.id,mode:'xbloom',skeleton:'①',goal:'本杯用骨架1',title:'虚构旧草稿',
+    payload:contract.startingPayload(bean,15,240),evidence:[{title:'虚构来源',excerpt:'长引用'.repeat(300)}]}
+  p.snapshot={...p.snapshot,recipes:[saved],people:[{id:1}],preferences:[],brews:[],feedback:[],experiences:[]}
+  t.mock.method(store,'state',async()=>p.snapshot)
+  t.mock.method(personal,'configured',()=>true)
+  t.mock.method(require('../miniprogram/lib/published-knowledge'),'forPlanning',async()=>baseline)
+  const ai=t.mock.method(personal,'complete',async messages=>{
+    const prompt=messages[0].content
+    assert.match(prompt,/"target_skeleton":"③"/)
+    return {model:'离线模拟',content:prompt.split('\n输出 JSON，字段示例：')[1]}
   })
-  assert.match(fs.readFileSync(require.resolve('../miniprogram/pages/studio/index.wxml'),'utf8'),/data-mode="grind_own" bindtap="setOrderMode"/)
-  await p.setOrderMode(tap(fictional.id,'grind_own'))
-  assert.equal(change.mock.callCount(),1)
-  assert.equal(p.data.modeIndex,1)
-  assert.equal(p.data.phase,'pick')
+  const html=fs.readFileSync(require.resolve('../miniprogram/pages/studio/index.wxml'),'utf8')
+  assert.match(html,/<block wx:if="{{evidenceOpen}}">\s*<view[^>]*wx:for="{{evidence}}"/)
+  await p.startXBloom(tap(fictional.id))
+  await p.showSaved(tap(saved.id))
+  assert.equal(p.data.error,'')
+  assert.equal(p.data.evidenceOpen,false)
+  const original=p.data.evidence[0]
+  p.toggleEvidence()
+  assert.equal(p.data.evidenceOpen,true)
+  assert.ok(original.includes(saved.evidence[0].excerpt))
+  p.toggleEvidence()
+  assert.equal(p.data.evidenceOpen,false)
+  assert.equal(p.data.evidence[0],original)
+  p.toggleEvidence()
+  p.setNote({detail:{value:'从骨架1改到骨架3'}})
+  assert.equal(p.data.targetSkeleton,'③')
+  assert.equal(p.data.draft.skeleton,'①')
+  p.toggleAI({detail:{value:'ai'}})
+  await p.generate()
+  assert.equal(ai.mock.callCount(),1)
+  assert.equal(p.data.error,'')
+  assert.equal(p.data.phase,'review')
+  assert.equal(p.data.evidenceOpen,false)
+  assert.equal(p.data.targetSkeleton,'')
+  assert.equal(p.data.draft.skeleton,'③')
+  assert.equal(p.data.draft.payload.recipe.pours.length,5)
+  assert.ok(p.data.evidence.length)
+  assert.equal(saved.skeleton,'①')
+  assert.equal(saved.payload.recipe.pours.length,4)
+  p.toggleAI({detail:{value:'rules'}})
+  p.setNote({detail:{value:'改回骨架1，末段降低1℃'}})
+  await p.generate()
+  assert.match(p.data.error,/同时调整其他参数/)
+  assert.equal(p.data.draft.skeleton,'③')
+  p.setNote({detail:{value:'改回骨架1'}})
+  await p.generate()
+  assert.equal(p.data.error,'')
+  assert.equal(p.data.draft.skeleton,'①')
+  assert.equal(p.data.draft.payload.recipe.pours.length,4)
+})
+
+test('首次拟出四段后输入「我要5段」，本地、个人 AI、共享 AI 三个入口按实际注水段数交付',async t=>{
+  const engines=['本地','个人','共享']
+  const cloudContract=require('../cloudfunctions/plan/contract')
+  const personal=require('../miniprogram/lib/personal-deepseek')
+  const edition={release:'v1.10.0',revision:3,content:'虚构选型资料'}
+  let engine, response, snapshot
+  t.mock.method(store,'state',async()=>snapshot)
+  t.mock.method(personal,'configured',()=>engine==='个人')
+  t.mock.method(require('../miniprogram/lib/published-knowledge'),'forPlanning',async()=>edition)
+  function reply(messages) {return messages[0].content.split('\n输出 JSON，字段示例：')[1]}
+  t.mock.method(personal,'complete',async messages=>({model:'离线模拟',content:reply(messages)}))
+  global.getApp=()=>({globalData:{cloudEnv:'offline-fixture'}})
+  global.wx={cloud:{callFunction:async({data})=>{
+    assert.match(data.action,/\/submit$/)
+    const {messages,context}=cloudContract.prepare(data.input,edition)
+    const valid=cloudContract.validate(reply(messages),context)
+    const result=response ? response(valid,data.input) : valid
+    return {result:{ok:true,data:{status:'succeeded',result}}}
+  }}}
+  t.after(()=>{delete global.getApp;delete global.wx})
+  for (engine of engines) {
+    const p=queue()
+    const bean={...p.snapshot.beans[0],process:'水洗',flavor:'花香 白茶',ag_color:90,ag_estimated:true}
+    snapshot=p.snapshot={...p.snapshot,beans:[bean],recipes:[],people:[{id:1}],preferences:[],brews:[],feedback:[],experiences:[]}
+    await p.startXBloom(tap(fictional.id))
+    p.setGoal({detail:{value:''}})
+    p.toggleAI({detail:{value:engine==='本地'?'rules':'ai'}})
+    await p.generate()
+    assert.equal(p.data.error,'',engine)
+    const first=p.data.draft
+    assert.equal(first.payload.recipe.pours.length,4,engine)
+    p.setNote({detail:{value:'我要5段'}})
+    assert.equal(p.data.targetSkeleton,'③',engine)
+    if (engine==='共享') {
+      // An older server may return a machine-valid four-stage draft as a success.
+      response=(valid,input)=>({...valid,payload:input.revision.current_payload})
+      await p.generate()
+      assert.match(p.data.error,/4 段注水/)
+      assert.equal(p.data.draft,first)
+      assert.equal(p.data.note,'我要5段')
+      response=null
+    }
+    await p.generate()
+    assert.equal(p.data.error,'',engine)
+    assert.equal(p.data.draft.skeleton,'③',engine)
+    assert.equal(p.data.draft.payload.recipe.pours.length,5,engine)
+    assert.equal(p.data.draft.payload.recipe.grandWater,first.payload.recipe.grandWater,engine)
+    assert.equal(p.data.phase,'review',engine)
+  }
+})
+
+test('点自研磨先选磨，点全 xBloom 直接进本单，两条路径各只有一个入口',async t=>{
+  const p=queue()
+  const change=t.mock.method(store,'updateOrder',async()=>{throw Error('应沿用订单')})
+  let url
+  global.wx={navigateTo:opts=>{url=opts.url}}
+  t.after(()=>{delete global.wx})
+  const html=fs.readFileSync(require.resolve('../miniprogram/pages/studio/index.wxml'),'utf8')
+  assert.match(html,/bindtap="openGrinder"/)
+  assert.match(html,/bindtap="startXBloom"/)
+  assert.doesNotMatch(html,/bindtap="selectOrder"|>去制作<|>全手冲<|bindchange="setOrderMode"/)
+  p.openGrinder(tap(fictional.id))
+  assert.match(url,/pages\/c40\/index\?order_id=test-order&revision=4/)
+  assert.equal(p.data.orderId,null)
+  await p.startXBloom(tap(fictional.id))
+  assert.equal(change.mock.callCount(),0)
   assert.equal(p.data.orderId,fictional.id)
-  assert.equal(p.orderRevision,5)
-  assert.deepEqual(p.data.savedRecipes,[])
-  p.leaveOrder()
-  assert.equal(p.data.orders[0].mode,'grind_own')
-  p.selectOrder(tap(fictional.id))
-  assert.equal(p.data.modeIndex,1)
-  const payload={cupType:'xdripper',doseGrams:15,recipe:{grinderSize:50,rpm:90,grandWater:225,
-    pours:[{volume:100,temperature:92,flowRate:3,pattern:1,pausing:0,vibBefore:false,vibAfter:false},
-      {volume:125,temperature:90,flowRate:3,pattern:1,pausing:0,vibBefore:false,vibAfter:false}]}}
-  assert.equal(new DataView(protocol.frames(payload,p.data.modes[p.data.modeIndex].id)[2]).getUint16(3,true),8004)
+  assert.equal(p.data.modeIndex,0)
+  assert.equal(p.orderRevision,4)
+  assert.deepEqual(p.data.savedRecipes.map(row=>row.id),['r'])
 })
 
 test('模式切换遇到订单冲突时刷新队列并留在原入口',async t=>{
   const p=queue()
+  p.snapshot.orders[0].mode='grind_own'
   t.mock.method(store,'updateOrder',async ()=>{throw Error('订单已变更')})
   const reload=t.mock.method(p,'reload',async ()=>{})
-  await p.setOrderMode(tap(fictional.id,'grind_own'))
+  await p.startXBloom(tap(fictional.id))
   assert.equal(reload.mock.callCount(),1)
   assert.equal(p.data.orderId,null)
   assert.equal(p.data.modeIndex,0)
@@ -192,7 +298,7 @@ test('旧档只改昵称不确认口味，两台设备先后保存不同字段�
   assert.deepEqual([profile.name,profile.target_ratio,profile.bypass_ml,profile.preference_text],['第二次改名',15,10,'旧口味原话'])
 })
 
-test('虚构订单从制作台自磨、结算、两人品饮，到下一杯按各自反馈拟方',async t=>{
+test('旧版普通自磨记录依然可以结算并按各自反馈拟方',async t=>{
   const domain=require('../miniprogram/lib/local-store')
   const {plan}=require('../miniprogram/lib/planning')
   const operator={scope:'cloud',role:'operator',person_id:1}
@@ -208,18 +314,15 @@ test('虚构订单从制作台自磨、结算、两人品饮，到下一杯按�
     ag_estimated:true,flavor:'花香、白茶',total_grams:100,remaining_grams:100})
   await write('savePreference',{person_id:1,name:'虚构甲',target_ratio:15,bypass_ml:10})
   const order=await write('createOrder',{person_id:1,bean_id:bean.id,mode:'xbloom',request_id:'fictional-order'})
-  const p=queue()
-  p.snapshot=await state()
-  const update=t.mock.method(store,'updateOrder',fields=>write('updateOrder',fields))
-  await p.setOrderMode(tap(order.id,'grind_own'))
-  assert.equal(update.mock.callCount(),1)
+  const updated=await write('updateOrder',{id:order.id,expected_revision:order.revision||0,mode:'grind_own',
+    person_id:1,bean_id:bean.id,note:''})
   const common={mode:'grind_own',bean,goal:'',note:'',dose:15,useAI:false}
   const first=await plan({...common,person_id:1,state:await state()})
   assert.equal(first.payload.recipe.grandWater,225)
   assert.equal(first.payload.bypassMl,10)
   const recipe=await write('saveRecipe',{...first,bean_id:bean.id,request_id:'r1'})
   const brew=await write('beginBrew',{...common,bean_id:bean.id,request_id:'c1',order_id:order.id,
-    expected_revision:p.orderRevision,recipe_id:recipe.id})
+    expected_revision:updated.revision,recipe_id:recipe.id})
   await write('finishBrew',{id:brew.id,status:'completed',consumption_g:15,observations:{}})
   for (const [person_id,verdict] of [[1,'bad'],[2,'good']]) {
     await write('saveFeedback',{brew_id:brew.id,person_id,expected_revision:0,concentration:'just',verdict,

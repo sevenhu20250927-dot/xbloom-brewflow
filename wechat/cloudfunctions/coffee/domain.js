@@ -2,6 +2,7 @@
 // DevTools uploads the mini program and each function as separate packages.
 const {validateFeedback} = require('./cup-feedback')
 const {bypassSetting} = require('./bypass-preference')
+const mills = require('./grinders')
 const tables = ['beans', 'orders', 'recipes', 'brews', 'feedback', 'experiences', 'preferences']
 const defaultName = 'xbloomUser'
 
@@ -24,9 +25,23 @@ function id(value) {
   check(/^[a-zA-Z0-9_-]{1,100}$/.test(s), '无效的记录编号')
   return s
 }
-function mode(value) {
-  check(['xbloom', 'grind_own', 'manual'].includes(value), '制作方式无效')
+function mode(value, allowExternal = false) {
+  check((allowExternal && ['external','c40'].includes(value)) || ['xbloom', 'grind_own', 'manual'].includes(value), '制作方式无效')
   return value
+}
+function c40Settings(value) {
+  check(value && typeof value.grinder_id === 'string' && value.grinder_id.trim(),'请选择这杯使用的 C40')
+  const name = text(value.name,40)
+  check(name,'请填写 C40 名称')
+  check(['standard','red_clix'].includes(value.axle),'C40 调节轴无效')
+  check(Number.isSafeInteger(value.clicks) && value.clicks > 0,'C40 配方格数须为正整数')
+  return {grinder_id:value.grinder_id.trim(),name,axle:value.axle,clicks:value.clicks}
+}
+function dialSettings(value) {
+  const scale = mills.checkDialGear(value)
+  const name = text(value.name,40)
+  check(name,'请填写磨豆机名称')
+  return {grinder_id:id(value.grinder_id), name, ...scale}
 }
 async function person(db, viewer, value, allowArchived = false) {
   const raw = value == null ? viewer.person_id : value
@@ -49,9 +64,38 @@ function publicBean(bean) {
   return fields(bean, ['id','name','roaster','origin','process','flavor','roast_date','ag_color',
     'ag_estimated','ag_source','remaining_grams','variety','roast_level','storage_state','created_at','updated_at'])
 }
+// Old clients only know the unprefixed tables. The new view joins both sets
+// for reads and keeps each cup's feedback and experience beside that cup.
+function withGearTables(db, kind) {
+  const separate = ['recipes','brews','feedback','experiences']
+  const prefix = kind+'_'
+  return {
+    ...db,
+    async all(key) {
+      if (!separate.includes(key)) return db.all(key)
+      const [old,extra] = await Promise.all([db.all(key),db.all(prefix+key)])
+      return old.concat(extra)
+    },
+    async get(key,id) {
+      const old = await db.get(key,id)
+      return !old && separate.includes(key) ? db.get(prefix+key,id) : old
+    },
+    async put(key,row) {
+      let target = key
+      if ((key === 'recipes' || key === 'brews') && row.mode === kind) target = prefix+key
+      if ((key === 'feedback' || key === 'experiences') && await db.get(prefix+'brews',row.brew_id)) target = prefix+key
+      return db.put(target,row)
+    }
+  }
+}
+function withC40(db, includeExternal = false) {
+  const view = withGearTables(db,'c40')
+  return {...(includeExternal ? withGearTables(view,'external') : view),c40_supported:true}
+}
 async function state(db, viewer) {
   const all = await Promise.all(tables.map(key => db.all(key)))
   const s = { viewer }
+  if (db.c40_supported) s.c40_supported = true
   tables.forEach((key,i) => { s[key] = all[i].sort((a,b) => String(b.created_at || '').localeCompare(String(a.created_at || ''))) })
   const names = new Map([[1, defaultName]])
   const secondName = viewer.scope === 'cloud' ? '湧哥' : '品饮人 2'
@@ -82,6 +126,15 @@ async function state(db, viewer) {
   s.recipes = []
   s.experiences = []
   return s
+}
+function tastingGrind(brew,recipe) {
+  const gear = mills.gearOf(recipe)
+  if (gear) {
+    const reading = mills.actualLabel(gear,brew.actual_setting ?? brew.actual_clicks)
+    return reading ? mills.description(gear)+' · 实际 '+reading : ''
+  }
+  const setting = recipe?.payload?.recipe?.grinderSize
+  return brew.mode === 'xbloom' && setting != null ? 'xBloom 内置磨 · 配方 '+setting+' 档' : ''
 }
 async function required(db, key, value) {
   const row = await db.get(key, id(value))
@@ -194,7 +247,18 @@ async function apply(db, action, p, viewer) {
   if (action === 'saveRecipe') {
     operator(viewer)
     const bean = await required(db,'beans',p.bean_id)
-    const use = mode(p.mode)
+    const use = mode(p.mode,true)
+    check(use === 'c40' || p.c40 === undefined,'请在 C40 入口保存手磨设置')
+    check(use === 'external' || p.grinder === undefined,'请在自研磨入口选择磨豆机')
+    check(p.actual_setting === undefined && p.actual_clicks === undefined && p.brewer_id === undefined,'实际格数和冲煮机在开始本杯时记录')
+    const c40 = use === 'c40' ? c40Settings(p.c40) : null
+    const gear = c40 || (use === 'external' ? dialSettings(p.grinder) : null)
+    const gearKey = c40 ? 'c40' : 'grinder'
+    if (gear) {
+      const order = await required(db,'orders',p.order_id)
+      check(order.bean_id === bean.id && order.status === 'ordered' &&
+        (order.revision || 0) === p.expected_order_revision,'订单已变化，请返回重新核对本杯')
+    }
     check(p.payload && typeof p.payload === 'object' && !Array.isArray(p.payload),'缺少配方')
     const title = text(p.title)
     check(title,'请填写配方名称')
@@ -208,11 +272,12 @@ async function apply(db, action, p, viewer) {
     if (existing) {
       check(existing.bean_id === bean.id && existing.mode === use && existing.title === title &&
         JSON.stringify(existing.payload) === JSON.stringify(p.payload) &&
+        (!gear || Object.keys(gear).every(k => existing[gearKey]?.[k] === gear[k])) &&
         (p.skeleton === undefined || (existing.skeleton || '') === skeleton) &&
         (p.reason_code === undefined || (existing.reason_code || '') === reason),'请求编号已用于其他配方')
       return existing
     }
-    return db.put('recipes', {...(skeleton ? {skeleton} : {}),...(reason ? {reason_code:reason} : {}),id:rid, bean_id:bean.id, mode:use, title, payload:p.payload,
+    return db.put('recipes', {...(skeleton ? {skeleton} : {}),...(reason ? {reason_code:reason} : {}),...(gear ? {[gearKey]:gear} : {}),id:rid, bean_id:bean.id, mode:use, title, payload:p.payload,
       rationale:p.rationale || [], risks:p.risks || [], evidence:p.evidence || [], goal:text(p.goal,4000),
       source:text(typeof p.source === 'string' ? p.source : (p.provider || ''),320),
       provenance:text(p.provenance,1600), parent_id:parent ? parent.id : null, created_at:now})
@@ -223,28 +288,42 @@ async function apply(db, action, p, viewer) {
     const existing = await db.get('brews',brewId)
     const beanId = id(p.bean_id), recipeId = id(p.recipe_id)
     const orderId = p.order_id == null || p.order_id === '' ? null : id(p.order_id)
-    const use = mode(p.mode)
+    const use = mode(p.mode,true)
+    const tracked = use === 'c40' || use === 'external'
+    check(use === 'external' || (p.grinder === undefined && p.actual_setting === undefined),'请在自研磨入口记录刻度')
+    check((tracked || p.brewer_id === undefined) && (use === 'c40' || (p.c40 === undefined && p.actual_clicks === undefined)),
+      '请在 C40 入口记录手磨格数和冲煮机')
+    let actual
+    if (tracked) {
+      check(orderId,'自研磨制作须关联当杯订单')
+      if (use === 'c40') check(Number.isSafeInteger(p.actual_clicks) && p.actual_clicks > 0,'C40 实际格数须为正整数')
+      check(typeof p.brewer_id === 'string' && p.brewer_id.trim(),'请连接当杯使用的 xBloom')
+      actual = {...(use==='c40' ? {actual_clicks:p.actual_clicks} : {actual_setting:mills.dial(p.actual_setting)}),brewer_id:p.brewer_id.trim()}
+    }
     if (existing) {
       check(existing.bean_id === beanId && existing.recipe_id === recipeId && existing.order_id === orderId &&
+        (!actual || Object.keys(actual).every(k => existing[k] === actual[k])) &&
         existing.mode === use,'请求编号已用于其他杯次')
       return existing
     }
     const bean = await required(db,'beans',beanId)
     const r = await required(db,'recipes',recipeId)
     check(r.bean_id === beanId && r.mode === use,'配方、豆子或制作方式不符')
+    if (use === 'c40') c40Settings(r.c40)
+    if (use === 'external') dialSettings(r.grinder)
     const dose = r.payload && r.payload.doseGrams
     check(Number.isInteger(dose) && dose >= 8 && dose <= 18,'本杯粉量须为 8–18 g，请重新选方')
     check(bean.remaining_grams >= dose,'库存不足本杯粉量，请重新选方')
     let owner
     if (orderId) {
       const o = await required(db,'orders',orderId)
-      check(o.bean_id === beanId && o.mode === use && o.status === 'ordered','订单与本杯不符或已开始制作')
+      check(o.bean_id === beanId && (o.mode === use || tracked) && o.status === 'ordered','订单与本杯不符或已开始制作')
       check((p.expected_revision || 0) === (o.revision || 0),'订单已修改，请重新接单并审核配方')
       owner = o.person_id
       await db.put('orders',Object.assign({},o,{status:'brewing',brew_id:brewId}))
     } else owner = await person(db,viewer,p.person_id)
     return db.put('brews',{id:brewId, bean_id:beanId, recipe_id:recipeId, order_id:orderId, person_id:owner,
-      mode:use,status:'brewing',observations:{},consumption_g:null,created_at:now})
+      ...actual,mode:use,status:'brewing',observations:{},consumption_g:null,created_at:now})
   }
   if (action === 'finishBrew') {
     operator(viewer)
@@ -338,4 +417,4 @@ async function apply(db, action, p, viewer) {
   }
   throw new Error('未知操作')
 }
-module.exports = {tables, state, apply}
+module.exports = {tables, state, apply, c40Settings, dialSettings, tastingGrind, withC40}

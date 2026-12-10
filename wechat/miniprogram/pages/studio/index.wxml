@@ -1,15 +1,16 @@
 <view class="work">
   <view wx:if="{{phase !== 'result' || result !== 'completed'}}" class="gallery-heading">
     <view class="gallery-copy">
-      <view class="kicker">制作台</view>
+      <view class="kicker">{{gear ? '自研磨 + xBloom 冲煮' : '制作台'}}</view>
       <view class="headline">{{phase === 'pick' && !orderId ? '待制作订单' : beanTitle}}</view>
     </view>
     <view class="gallery-art art-window art-studio" aria-hidden="true">
       <image class="art-image" src="/art/studio.jpg" mode="widthFix"/>
     </view>
   </view>
-  <view wx:if="{{error}}" class="notice error">{{error}}</view>
+  <view wx:if="{{error && phase !== 'review'}}" class="notice error">{{error}}</view>
   <view wx:if="{{loading}}" class="notice">正在读取工作台…</view>
+  <button wx:elif="{{phase === 'grinderUnavailable'}}" bindtap="backToGrinder">返回选择磨豆机</button>
   <view wx:elif="{{!isOperator}}" class="notice">
     {{error ? '暂时无法读取制作台。' : '此页供制作人使用。你可以在豆单点单，再到记录中写下反馈。'}}
     <button wx:if="{{error}}" bindtap="reload">重新读取</button>
@@ -19,18 +20,19 @@
     <view wx:if="{{!orders.length}}" class="panel muted">目前没有待制作的订单。</view>
     <view wx:for="{{orders}}" wx:key="id" class="panel queue-item">
       <view class="heading">{{item.beanName}}</view>
-      <view class="sub">{{item.personName}} · {{item.modeLabel}}</view>
+      <view class="sub">{{item.personName}}</view>
       <view wx:if="{{item.note}}" class="line">备注 · {{item.note}}</view>
       <view wx:if="{{editing && editing.id === item.id}}">
         <picker range="{{beans}}" range-key="name" value="{{editing.beanIndex}}" data-field="beanIndex" bindchange="changeOrderField"><view class="field">豆子 · {{beans[editing.beanIndex].name || '请选择'}}</view></picker>
         <picker range="{{people}}" range-key="name" value="{{editing.personIndex}}" data-field="personIndex" bindchange="changeOrderField"><view class="field">这杯给谁 · {{people[editing.personIndex].name || '请选择'}}</view></picker>
-        <picker range="{{modes}}" range-key="text" value="{{editing.modeIndex}}" data-field="modeIndex" bindchange="changeOrderField"><view class="field">制作方式 · {{modes[editing.modeIndex].text}}</view></picker>
         <textarea class="field" value="{{editing.note}}" data-field="note" bindinput="changeOrderField" maxlength="500" placeholder="点单备注（选填）"/>
         <view class="order-actions"><button class="main" bindtap="saveOrder" disabled="{{!!busy}}">保存修改</button><button bindtap="closeOrderEditor" disabled="{{!!busy}}">放弃修改</button></view>
       </view>
       <view wx:else class="order-actions">
-        <button class="make-order" data-id="{{item.id}}" bindtap="selectOrder" disabled="{{!!busy || !!editing}}">去制作</button>
-        <button wx:if="{{item.mode !== 'grind_own'}}" data-id="{{item.id}}" data-mode="grind_own" bindtap="setOrderMode" disabled="{{!!busy || !!editing}}">自己磨豆 · 只冲煮</button>
+        <button class="main" data-id="{{item.id}}" bindtap="startXBloom" disabled="{{!!busy || !!editing}}">全 xBloom</button>
+        <button data-id="{{item.id}}" bindtap="openGrinder" disabled="{{!!busy || !!editing}}">自研磨 + xBloom 冲煮</button>
+      </view>
+      <view wx:if="{{!editing}}" class="order-tools">
         <button data-id="{{item.id}}" bindtap="editOrder" disabled="{{!!busy || !!editing}}">编辑</button>
         <button data-id="{{item.id}}" bindtap="cancelOrder" disabled="{{!!busy || !!editing}}">取消</button>
       </view>
@@ -38,14 +40,16 @@
   </block>
   <view wx:elif="{{phase === 'pick' && orderId}}" class="panel">
     <view class="heading">本单制作设置</view>
-    <picker range="{{modes}}" range-key="text" value="{{modeIndex}}" data-id="{{orderId}}" bindchange="setOrderMode" disabled="{{!!busy}}"><view class="field">制作方式 · {{modes[modeIndex].text}} ﹀</view></picker>
+    <view wx:if="{{gear}}" class="line">{{gearName}} · 计划 {{plannedSetting}}</view>
+    <view wx:else class="line">全 xBloom · 内置研磨与冲煮</view>
     <picker range="{{doses}}" value="{{doseIndex}}" bindchange="chooseDose" disabled="{{!!busy}}"><view class="field">粉量 · {{doses[doseIndex]}} g</view></picker>
     <view wx:if="{{savedRecipes.length}}" class="section">沿用已存配方</view>
     <button wx:for="{{savedRecipes}}" wx:key="id" data-id="{{item.id}}" bindtap="showSaved" disabled="{{!!busy}}">{{item.title}} · {{item.date}}</button>
     <input class="field" value="{{goal}}" placeholder="本杯目标（选填，如更干净）" bindinput="setGoal" disabled="{{!!busy}}"/>
     <view><radio-group class="switch" bindchange="toggleAI"><label><radio color="#49666b" value="rules" checked="{{!useAI}}" disabled="{{!!busy}}"/>本地规则</label><label><radio color="#49666b" value="ai" checked="{{useAI}}" disabled="{{!!busy}}"/>DeepSeek AI</label></radio-group><navigator wx:if="{{useAI}}" url="/pages/settings/index" class="line">个人 API Key 设置 ›</navigator></view>
     <button class="main" disabled="{{!beanId || !!busy}}" loading="{{!!busy}}" bindtap="generate">{{busy || '生成待审核配方'}}</button>
-    <button class="quiet" bindtap="leaveOrder" disabled="{{!!busy}}">返回待制作订单</button>
+    <button wx:if="{{gear}}" class="quiet" bindtap="backToGrinder" disabled="{{!!busy}}">返回选择磨豆机和刻度</button>
+    <button wx:else class="quiet" bindtap="leaveOrder" disabled="{{!!busy}}">返回待制作订单</button>
   </view>
 
   <view wx:elif="{{phase === 'review'}}" class="panel">
@@ -61,7 +65,8 @@
     </view>
     <view class="line muted">过粉比 1:{{tune.ratio}} · 粉量和水量已锁定</view>
     <view class="tune-row">
-      <picker range="{{grindSettings}}" value="{{draft.payload.recipe.grinderSize - 1}}" data-field="grind" bindchange="tuneRecipe" disabled="{{!!busy}}">
+      <view wx:if="{{gear}}" class="tune-field"><text>{{gearName}}</text><text>计划 {{plannedSetting}}</text></view>
+      <picker wx:else range="{{grindSettings}}" value="{{draft.payload.recipe.grinderSize - 1}}" data-field="grind" bindchange="tuneRecipe" disabled="{{!!busy}}">
         <view class="tune-field"><text>{{modeIndex === 0 ? 'xBloom 研磨' : 'xBloom 参考研磨'}}</text><text>{{draft.payload.recipe.grinderSize}} 档 ﹀</text></view>
       </picker>
       <picker range="{{temperatures}}" value="{{tune.bulkIndex}}" data-field="temperature" bindchange="tuneRecipe" disabled="{{!!busy}}">
@@ -83,11 +88,19 @@
     </view>
     <view wx:if="{{risks.length}}" class="section">待核对</view>
     <view class="line" wx:for="{{risks}}" wx:key="index">{{item}}</view>
-    <view wx:if="{{evidence.length}}" class="section">参考来源</view>
-    <view class="line muted" wx:for="{{evidence}}" wx:key="index">{{item}}</view>
+    <block wx:if="{{evidence.length}}">
+      <button class="evidence-toggle" bindtap="toggleEvidence" aria-expanded="{{evidenceOpen}}">
+        <text>参考来源 · {{evidence.length}} 条</text><text>{{evidenceOpen ? '收起 ▴' : '展开 ▾'}}</text>
+      </button>
+      <block wx:if="{{evidenceOpen}}">
+        <view class="line muted" wx:for="{{evidence}}" wx:key="index">{{item}}</view>
+      </block>
+    </block>
     <button class="main" disabled="{{!!busy}}" bindtap="accept">接受配方，准备制作</button>
-    <textarea class="field" value="{{note}}" placeholder="想改哪一项？例如保留研磨、末段降低 1℃" bindinput="setNote" disabled="{{!!busy}}"/>
+    <textarea class="field" value="{{note}}" placeholder="例如：从骨架1改到骨架3，或只把末段降低 1℃" bindinput="setNote" disabled="{{!!busy}}"/>
+    <view class="line">当前草稿 · {{draft.payload.recipe.pours.length}} 段注水<text wx:if="{{targetSkeleton}}"> → 本次目标 · 骨架 {{targetSkeleton}}</text></view>
       <view wx:if="{{note}}"><radio-group class="switch" bindchange="toggleAI"><label><radio color="#49666b" value="rules" checked="{{!useAI}}" disabled="{{!!busy}}"/>本地规则</label><label><radio color="#49666b" value="ai" checked="{{useAI}}" disabled="{{!!busy}}"/>DeepSeek AI</label></radio-group><navigator wx:if="{{useAI}}" url="/pages/settings/index" class="line">个人 API Key 设置 ›</navigator></view>
+    <view wx:if="{{error}}" class="notice error">当前仍是原草稿。{{error}}</view>
     <button disabled="{{!!busy || !note}}" loading="{{busy === '正在拟方'}}" bindtap="generate">按意见重新拟方</button>
     <button class="quiet" disabled="{{!!busy}}" bindtap="backToPick">返回本单制作设置</button>
   </view>
@@ -95,6 +108,10 @@
   <view wx:elif="{{phase === 'prepare'}}" class="panel">
     <view class="heading">准备这杯咖啡</view>
     <view>{{modes[modeIndex].text}} · {{draft.payload.doseGrams}} g</view>
+    <view wx:if="{{gear}}">
+      <view class="line">{{gearName}} · 计划 {{plannedSetting}}</view>
+      <label>实际研磨度<input type="{{gear.model ? 'text' : 'number'}}" maxlength="24" class="field" value="{{actualSetting}}" bindinput="setActualSetting" placeholder="磨粉后填写本次实际读数" disabled="{{!!busy}}"/></label>
+    </view>
     <picker range="{{drippers}}" value="{{dripperIndex}}" bindchange="chooseDripper" disabled="{{!!busy || rinseDone}}"><view class="field">{{drippers[dripperIndex]}} · 可更换</view></picker>
     <block wx:if="{{modeIndex !== 2}}">
       <view class="switch"><text>预热并润纸 · 92℃ / {{rinseMl}} ml</text><switch color="#49666b" checked="{{rinse}}" bindchange="toggleRinse" disabled="{{!!busy || rinseDone}}"/></view>
@@ -110,7 +127,7 @@
       <button wx:if="{{connected && machineBlocked}}" bindtap="reconnect" disabled="{{!!busy}}">已处理面板提示，重新连接</button>
       <button wx:if="{{connected && !machineBlocked && rinse && !rinseDone}}" class="main" disabled="{{!!busy}}" loading="{{!!busy}}" bindtap="runRinse">放水润纸</button>
     </block>
-    <button wx:if="{{modeIndex === 2 || (connected && !machineBlocked && (!rinse || rinseDone))}}" class="main" disabled="{{!!busy}}" loading="{{!!busy}}" bindtap="startCup">{{modeIndex === 2 ? '开始手冲记录' : rinseDone ? '已倒水并放回杯子，继续冲煮' : '按本配方开始冲煮'}}</button>
+    <button wx:if="{{modeIndex === 2 || (connected && !machineBlocked && (!rinse || rinseDone))}}" class="main" disabled="{{!!busy || (gear && !actualSetting)}}" loading="{{!!busy}}" bindtap="startCup">{{modeIndex === 2 ? '开始手冲记录' : rinseDone ? '已倒水并放回杯子，继续冲煮' : '按本配方开始冲煮'}}</button>
   </view>
 
   <view wx:elif="{{phase === 'running'}}" class="panel">

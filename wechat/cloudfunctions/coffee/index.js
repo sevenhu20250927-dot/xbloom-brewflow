@@ -49,11 +49,20 @@ exports.main = async (event) => {
     const viewer = viewerFor(cloud.getWXContext().OPENID)
     const v2Writes = ['savePreference','createProfile','saveFeedback','saveRecipe','saveBean','importBean']
     const profileWrite=['v2-pref/savePreference','v2-pref/createProfile'].includes(event.action)
-    const action = profileWrite ? event.action.slice('v2-pref/'.length) :
+    const c40Write = ['v2-c40/saveRecipe','v2-c40/beginBrew'].includes(event.action)
+    const externalWrite = ['v2-external/saveRecipe','v2-external/beginBrew'].includes(event.action)
+    const action = externalWrite ? event.action.slice('v2-external/'.length) : c40Write ? event.action.slice('v2-c40/'.length) : profileWrite ? event.action.slice('v2-pref/'.length) :
       v2Writes.some(name => 'v2/'+name === event.action) ? event.action.slice(3) : event.action
-    if (action === 'state') return {ok:true,data:await domain.state(adapter(database),viewer)}
+    function view(handle) {
+      const db = adapter(handle)
+      return event.record_view === 'c40' || c40Write || externalWrite ? domain.withC40(db,event.external_grinders === true || externalWrite) : db
+    }
+    if (action === 'state') return {ok:true,data:await domain.state(view(database),viewer)}
     const p = event.data || {}
-    const db = adapter(database)
+    if (['saveRecipe','beginBrew'].includes(action) && (c40Write !== (p.mode === 'c40') || externalWrite !== (p.mode === 'external'))) {
+      throw Error('请使用与本杯制作方式对应的保存入口')
+    }
+    const db = view(database)
     if (action === 'brewDetail' || action === 'tracePart' || action === 'saveTracePart' || action === 'setTraceRefs') {
       if (!/^[a-zA-Z0-9_-]{1,100}$/.test(p.id)) throw new Error('杯次编号无效')
       const brew = await db.get('brews',p.id)
@@ -62,7 +71,8 @@ exports.main = async (event) => {
         const order = brew.order_id && await db.get('orders',brew.order_id)
         if (action !== 'brewDetail' || !order || order.person_id !== viewer.person_id) throw new Error('仅可查看自己的杯次')
         const {id,bean_id,order_id,mode,status,created_at,finished_at} = brew
-        return {ok:true,data:{id,bean_id,order_id,mode,status,created_at,finished_at}}
+        const tasting_grind = domain.tastingGrind(brew,await db.get('recipes',brew.recipe_id))
+        return {ok:true,data:{id,bean_id,order_id,mode,status,created_at,finished_at,tasting_grind}}
       }
       if (action === 'brewDetail') return {ok:true,data:brew}
       const traceKey = hash => p.id + '-' + hash
@@ -83,7 +93,7 @@ exports.main = async (event) => {
       if (!['events','samples'].includes(p.stream) || !Array.isArray(p.refs) || !p.refs.length ||
           p.refs.length > 1000 || !p.refs.every(x => /^[a-f0-9]{40}$/.test(x))) throw new Error('曲线索引无效')
       await database.runTransaction(async tx => {
-        const txdb = adapter(tx)
+        const txdb = view(tx)
         const row = await txdb.get('brews',p.id)
         row.observations.trace_refs = Object.assign({},row.observations.trace_refs || {},{[p.stream]:p.refs})
         await txdb.put('brews',row)
@@ -95,7 +105,7 @@ exports.main = async (event) => {
       p.observations = summary
     }
     const data = await database.runTransaction(transaction =>
-      domain.apply(adapter(transaction),action,p,viewer))
+      domain.apply(view(transaction),action,p,viewer))
     return {ok:true,data}
   } catch (error) {
     // SDK errors can contain environment IDs and internal stack details.
