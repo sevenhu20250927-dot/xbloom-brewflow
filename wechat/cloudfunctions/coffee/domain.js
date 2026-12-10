@@ -3,6 +3,7 @@
 const {validateFeedback} = require('./cup-feedback')
 const {bypassSetting} = require('./bypass-preference')
 const mills = require('./grinders')
+const {grinderList,dripperList,internalGrinder} = require('./equipment')
 const tables = ['beans', 'orders', 'recipes', 'brews', 'feedback', 'experiences', 'preferences']
 const defaultName = 'xbloomUser'
 
@@ -113,7 +114,12 @@ async function state(db, viewer) {
     return Object.assign({},b,{observations:summary})
   })
   if (viewer.role === 'operator') {
-    if (db.c40_supported) s.grinders = await db.all('grinders')
+    if (db.c40_supported) {
+      s.grinders = await db.all('grinders')
+      s.drippers = await db.all('drippers')
+      const internal = await db.get('equipment',internalGrinder.id)
+      if (internal) s.internalGrinder = internal
+    }
     return s
   }
   s.people = s.people.filter(p => p.id === viewer.person_id)
@@ -158,18 +164,56 @@ async function pendingOrder(db, owner, use, beanId) {
 async function apply(db, action, p, viewer) {
   check(p && typeof p === 'object' && !Array.isArray(p), '请求无效')
   const now = new Date().toISOString()
+  if (action === 'saveEquipment') {
+    operator(viewer)
+    check(['grinders','drippers'].includes(p.kind),'器材类型无效')
+    const key = id(p.id)
+    const prompt = p.recipe_prompt === undefined ? undefined : text(p.recipe_prompt,500)
+    const promptEdit = prompt === undefined ? {} : {recipe_prompt:prompt}
+    if (p.kind === 'grinders' && key === internalGrinder.id) {
+      check(prompt !== undefined && !p.create && p.archived === undefined,'内置磨仅支持编辑拟方提示词')
+      return db.put('equipment',{...internalGrinder,...promptEdit})
+    }
+    const saved = await db.all(p.kind)
+    const rows = p.kind === 'drippers' ? dripperList(saved) : grinderList(await db.all('recipes'),saved)
+    const row = rows.find(item=>item.id===key)
+    if (p.create) {
+      check(p.kind === 'drippers','请从添加磨豆机入口保存')
+      const name = text(p.name,40)
+      check(name,'请填写滤杯名称')
+      if (row) { check(row.name === name && (prompt === undefined || prompt === (row.recipe_prompt || '')),'编号已被使用，请重新添加'); return row }
+      check(!rows.some(item=>item.name===name),'已有同名滤杯，请查看器材清单')
+      return db.put(p.kind,{id:key,name,...promptEdit})
+    }
+    check(row,'找不到这件器材')
+    // Axle and clicks belong to the cup. Catalogue edits keep the mill's identity.
+    const item = p.kind === 'grinders'
+      ? {id:row.id,model:row.model,name:row.name,...(row.recipe_prompt ? {recipe_prompt:row.recipe_prompt} : {}),...(row.archived ? {archived:true} : {})}
+      : row
+    if (p.archived !== undefined) {
+      check(typeof p.archived === 'boolean','器材状态无效')
+      check(!(p.kind === 'drippers' && p.archived && !rows.some(item=>item.id!==key && !item.archived)),'请至少保留一款可选滤杯')
+      return db.put(p.kind,{...item,archived:p.archived})
+    }
+    const name = text(p.name,40)
+    check(name,'请填写器材名称')
+    if (p.kind === 'drippers') check(!rows.some(item=>item.id!==key && item.name===name),'已有同名滤杯')
+    return db.put(p.kind,{...item,name,...promptEdit})
+  }
   if (action === 'addGrinder') {
     operator(viewer)
     const name = text(p.name,40)
     check(name,'请填写磨豆机名称')
     const model = p.c40 === true ? 'c40' : mills.modelForName(name)
     const key = requestKey(p)
+    check(key !== internalGrinder.id,'磨豆机编号已占用')
+    const prompt = p.recipe_prompt === undefined ? undefined : text(p.recipe_prompt,500)
     const existing = await db.get('grinders',key)
     if (existing) {
-      check(existing.name===name && existing.model===model,'这次添加已保存，请重新打开磨豆机列表')
+      check(existing.name===name && existing.model===model && (prompt === undefined || prompt === (existing.recipe_prompt || '')),'这次添加已保存，请重新打开磨豆机列表')
       return existing
     }
-    return db.put('grinders',{id:key,model,name})
+    return db.put('grinders',{id:key,model,name,...(prompt ? {recipe_prompt:prompt} : {})})
   }
   if (action === 'saveBean' || action === 'importBean') {
     operator(viewer)

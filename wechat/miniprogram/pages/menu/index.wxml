@@ -1,5 +1,5 @@
 <view class="menu">
-  <view class="cover">
+  <view wx:if="{{!preferencesOnly}}" class="cover">
     <view class="cover-photo art-window art-order" aria-hidden="true">
       <image class="art-image" src="/art/order.jpg" mode="widthFix"/>
     </view>
@@ -11,11 +11,16 @@
     </view>
   </view>
   <view class="mast">
-    <view class="makers">v{{version}}</view>
-    <picker wx:if="{{isOperator && people.length}}" range="{{people}}" range-key="name" value="{{personIndex}}" bindchange="choosePerson" disabled="{{!!busy}}">
-      <view class="who">给 {{personName}} 点单 ›</view>
+    <view wx:if="{{!preferencesOnly}}" class="makers">v{{version}}</view>
+    <picker wx:if="{{isOperator && people.length}}" range="{{people}}" range-key="name" value="{{personIndex}}" bindchange="choosePerson" disabled="{{!!busy || editingPreference}}">
+      <view class="who">{{preferencesOnly ? '品饮人 · ' + personName : '给 ' + personName + ' 点单'}} ›</view>
     </picker>
-    <view wx:elif="{{personName}}" class="who">{{personName}} 的豆单</view>
+    <view wx:elif="{{personName}}" class="who">{{personName}}{{preferencesOnly ? ' 的口味偏好' : ' 的豆单'}}</view>
+  </view>
+  <view wx:if="{{preferencesOnly && personName && !editingPreference}}" class="card">
+    <view class="head">{{ratioConfirmed ? '偏好过粉比' : '默认过粉比'}} 1:{{targetRatio}}</view>
+    <view class="meta">{{bypassPercent ? '旁通占总注水量 '+bypassPercent+'%' : bypassMl ? '固定旁通 '+bypassMl+' ml' : '普通豆关闭旁通'}}</view>
+    <view wx:if="{{recipePrompt}}" class="story">{{recipePrompt}}</view>
   </view>
   <view class="profile-links" wx:if="{{!loading && !editingPreference}}">
     <button wx:if="{{people.length}}" class="small" bindtap="editProfile" disabled="{{!!busy}}">编辑用户与口味</button>
@@ -47,9 +52,9 @@
   </view>
   <view wx:if="{{error}}" class="banner error">{{error}} <text bindtap="loadMenu">重新读取</text></view>
   <view wx:if="{{notice}}" class="banner">{{notice}}</view>
-  <view wx:if="{{loading}}" class="banner">正在读取库存…</view>
-  <view wx:elif="{{!people.length && !editingPreference && isOperator}}" class="meta">新增用户后即可点单。</view>
-  <block wx:elif="{{people.length && !editingPreference}}">
+  <view wx:if="{{loading}}" class="banner">{{preferencesOnly ? '正在读取口味偏好…' : '正在读取库存…'}}</view>
+  <view wx:elif="{{!people.length && !editingPreference && isOperator}}" class="meta">{{preferencesOnly ? '请先新增品饮人。' : '新增用户后即可点单。'}}</view>
+  <block wx:elif="{{!preferencesOnly && people.length && !editingPreference}}">
     <view class="nav">
       <button data-scope="daily" class="{{scope==='daily'?'on':''}}" bindtap="chooseScope">今日推荐</button>
       <button data-scope="all" class="{{scope==='all'?'on':''}}" bindtap="chooseScope">全部豆子</button>
@@ -111,7 +116,7 @@
       <button wx:if="{{isOperator}}" class="small" bindtap="openStudio">制作台</button>
       <button class="small" bindtap="openRecords">冲煮记录</button>
       <button wx:if="{{isOperator}}" class="small" bindtap="openInventory">库存管理</button>
-      <navigator url="/pages/settings/index" class="small">AI 设置</navigator>
+      <navigator url="/pages/settings/index?section=ai" class="small">AI 设置</navigator>
     </view>
   </block>
 </view>

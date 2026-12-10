@@ -1,0 +1,3 @@
+.settings-links navigator {display:flex;justify-content:space-between;align-items:center;padding:20rpx 0;font-size:30rpx}
+.settings-links navigator + navigator {border-top:1rpx solid var(--rule)}
+.settings-links text {color:var(--accent)}

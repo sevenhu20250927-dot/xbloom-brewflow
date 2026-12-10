@@ -14,7 +14,7 @@ const modes = [
   { id: 'grind_own', text: '自己磨豆 · xBloom 只冲煮' },
   { id: 'manual', text: '全手冲' },
 ]
-const drippers = ['默认平底滤杯', 'V60', 'Origami']
+const {dripperList} = require('../../lib/equipment')
 const doses = Array.from({ length: 11 }, (_, i) => i + 8)
 const same = (a, b) => a != null && b != null && String(a) === String(b)
 const get = (items, id) => items.find(item => same(item.id, id))
@@ -59,7 +59,7 @@ Page({
     phase: 'pick', loading: true, busy: '', error: '', beans: [], people: [], orders: [], editing: null,
     beanId: null, beanTitle: '', orderId: null, modes, modeIndex: 0, doses, doseIndex: doses.indexOf(15),
     goal: '', note: '', targetSkeleton:'', useAI: false, draft: null, reasons: [], risks: [], evidence: [], evidenceOpen:false, savedRecipes: [], savedId: null,
-    drippers, dripperIndex: 0, rinse: false, rinseMl: 50, devices: [], connected: false,
+    drippers:dripperList(), dripperIndex: 0, rinse: false, rinseMl: 50, devices: [], connected: false,
     deviceName: '', status: '', machineBlocked: false, rinseDone: false, retryLoad: false, brewId: null, readings: emptyReadings, chartSamples: [],
     result: '', reviewedDose: null, isOperator: false,
     gear: null,
@@ -120,6 +120,9 @@ Page({
       const state = await store.state()
       if (this.closed || serial !== this.reloadSerial) return
       this.snapshot = state
+      const drippers = dripperList(state.drippers).filter(row=>!row.archived).map(({id,name})=>({id,name}))
+      const selected = this.data.drippers[this.data.dripperIndex]
+      this.setData({drippers,dripperIndex:Math.max(0,drippers.findIndex(row=>row.id===selected?.id))})
       const isOperator = state.viewer && state.viewer.role === 'operator'
       const beans = state.beans.filter(bean => Number(bean.remaining_grams) >= 8)
         .map(bean => ({ id: bean.id, name: [bean.roaster, bean.name].filter(Boolean).join(' · ') }))
@@ -277,7 +280,7 @@ Page({
       this.previousObs = obs
       this.setData({ phase: 'result', result: failedOrder ? 'failed' : 'needs_review', failedOrder, resultGrams:brew.consumption_g ?? null, brewId: brew.id, reviewedDose:this.recipe?.payload?.doseGrams || null,
         beanTitle: get(this.snapshot.beans, brew.bean_id)?.name || '本杯记录',
-        dripperIndex: Math.max(0, drippers.indexOf(obs.dripper)),
+        dripperIndex: Math.max(0, this.data.drippers.findIndex(row=>row.name===obs.dripper)),
         status: obs.note || '请现场确认机器已停止，并核对本杯结果和实际用豆量。' })
     })
   },
@@ -379,7 +382,7 @@ Page({
       const currentDraft = this.data.phase === 'review' ? this.data.draft : null
       const note = this.data.note.trim()
       if (currentDraft && !note) throw Error('请写下希望调整的参数或口味。')
-      const draft = await plan({ bean, dose, mode: modes[this.data.modeIndex].id, goal: this.data.goal.trim(),
+      const draft = await plan({ bean, dose, dripperId:this.data.drippers[this.data.dripperIndex]?.id, mode: modes[this.data.modeIndex].id, goal: this.data.goal.trim(),
         ...(this.data.gear ? (this.data.gear.model ? {grinder:this.data.gear} : {c40:this.data.gear}) : {}),
         state, person_id:order.person_id,
         currentDraft, note, useAI: this.data.useAI })
@@ -612,7 +615,7 @@ Page({
     this.keepBrewScreenOn(false)
     const completion = machineEnded ? 'program_ended' : this.active.mode === 'manual' ? 'manual' : 'unconfirmed'
     const fromRecipe = status === 'completed' && consumed === undefined
-    const observations = { ...this.previousObs, dripper: drippers[this.data.dripperIndex],
+    const observations = { ...this.previousObs, dripper: this.previousObs?.dripper || this.data.drippers[this.data.dripperIndex]?.name,
       consumption_source: fromRecipe ? 'reviewed_recipe_dose' : consumed == null ? 'unknown' : 'operator_report',
       machine_completion: this.previousObs?.machine_completion || completion,
       note: message, elapsed_s: this.samples.length ? this.samples[this.samples.length - 1].elapsedS : null,

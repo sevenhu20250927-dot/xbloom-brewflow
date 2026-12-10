@@ -1,0 +1,23 @@
+<view class="wrap">
+  <view wx:if="{{error}}" class="notice error">{{error}}</view>
+  <button wx:if="{{!ready && error}}" bindtap="reload">重新读取</button>
+  <view wx:elif="{{!ready}}" class="muted">正在读取器材…</view>
+  <block wx:if="{{ready}}">
+    <view wx:if="{{editing}}" class="card">
+      <view class="heading">{{editing === 'add' ? '添加' : '编辑'}}{{label}}</view>
+      <input class="field" value="{{name}}" bindinput="typeName" maxlength="40" placeholder="{{label}}名称" disabled="{{busy || internal}}"/>
+      <label>拟方提示词（选填）
+        <textarea class="field" value="{{prompt}}" bindinput="typePrompt" maxlength="500" disabled="{{busy}}" placeholder="{{kind === 'grinders' ? '例如：这台磨细粉偏多，拟方时请留意尾段流速。' : '例如：这款滤杯下水较慢，希望尾段少一些扰动。'}}"/>
+      </label>
+      <label wx:if="{{editing === 'add' && kind === 'grinders'}}"><switch color="#49666b" checked="{{c40}}" bindchange="setC40" disabled="{{busy}}"/>C40（按格数记录）</label>
+      <view class="row"><button size="mini" class="main" bindtap="change" disabled="{{busy || !name}}">保存</button><button size="mini" bindtap="closeEditor" disabled="{{busy}}">取消</button></view>
+    </view>
+    <block wx:else>
+      <button class="main" bindtap="edit" disabled="{{busy}}">添加{{label}}</button>
+      <view wx:for="{{rows}}" wx:key="id" class="card">
+        <view class="name">{{item.name}}</view><view wx:if="{{item.archived}}" class="muted">已停用</view>
+        <view class="row"><button size="mini" data-id="{{item.id}}" bindtap="edit" disabled="{{busy}}">编辑</button><button wx:if="{{item.model !== 'xbloom'}}" size="mini" data-id="{{item.id}}" bindtap="change" disabled="{{busy}}">{{item.archived ? '恢复使用' : '停用'}}</button></view>
+      </view>
+    </block>
+  </block>
+</view>

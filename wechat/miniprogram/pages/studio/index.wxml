@@ -42,11 +42,12 @@
     <view class="heading">本单制作设置</view>
     <view wx:if="{{gear}}" class="line">{{gearName}} · 研磨度 {{plannedSetting}}</view>
     <view wx:else class="line">全 xBloom · 内置研磨与冲煮</view>
+    <picker range="{{drippers}}" range-key="name" value="{{dripperIndex}}" bindchange="chooseDripper" disabled="{{!!busy}}"><view class="field">滤杯 · {{drippers[dripperIndex].name}} ›</view></picker>
     <picker range="{{doses}}" value="{{doseIndex}}" bindchange="chooseDose" disabled="{{!!busy}}"><view class="field">粉量 · {{doses[doseIndex]}} g</view></picker>
     <view wx:if="{{savedRecipes.length}}" class="section">沿用已存配方</view>
     <button wx:for="{{savedRecipes}}" wx:key="id" data-id="{{item.id}}" bindtap="showSaved" disabled="{{!!busy}}">{{item.title}} · {{item.date}}</button>
     <input class="field" value="{{goal}}" placeholder="本杯目标（选填，如更干净）" bindinput="setGoal" disabled="{{!!busy}}"/>
-    <view><radio-group class="switch" bindchange="toggleAI"><label><radio color="#49666b" value="rules" checked="{{!useAI}}" disabled="{{!!busy}}"/>本地规则</label><label><radio color="#49666b" value="ai" checked="{{useAI}}" disabled="{{!!busy}}"/>DeepSeek AI</label></radio-group><navigator wx:if="{{useAI}}" url="/pages/settings/index" class="line">个人 API Key 设置 ›</navigator></view>
+    <view><radio-group class="switch" bindchange="toggleAI"><label><radio color="#49666b" value="rules" checked="{{!useAI}}" disabled="{{!!busy}}"/>本地规则</label><label><radio color="#49666b" value="ai" checked="{{useAI}}" disabled="{{!!busy}}"/>DeepSeek AI</label></radio-group><navigator wx:if="{{useAI}}" url="/pages/settings/index?section=ai" class="line">个人 API Key 设置 ›</navigator></view>
     <button class="main" disabled="{{!beanId || !!busy}}" loading="{{!!busy}}" bindtap="generate">{{busy || '生成待审核配方'}}</button>
     <button wx:if="{{gear}}" class="quiet" bindtap="backToGrinder" disabled="{{!!busy}}">返回选择磨豆机和刻度</button>
     <button wx:else class="quiet" bindtap="leaveOrder" disabled="{{!!busy}}">返回待制作订单</button>
@@ -99,7 +100,7 @@
     <button class="main" disabled="{{!!busy}}" bindtap="accept">接受配方，准备制作</button>
     <textarea class="field" value="{{note}}" placeholder="例如：从骨架1改到骨架3，或只把末段降低 1℃" bindinput="setNote" disabled="{{!!busy}}"/>
     <view class="line">当前草稿 · {{draft.payload.recipe.pours.length}} 段注水<text wx:if="{{targetSkeleton}}"> → 本次目标 · 骨架 {{targetSkeleton}}</text></view>
-      <view wx:if="{{note}}"><radio-group class="switch" bindchange="toggleAI"><label><radio color="#49666b" value="rules" checked="{{!useAI}}" disabled="{{!!busy}}"/>本地规则</label><label><radio color="#49666b" value="ai" checked="{{useAI}}" disabled="{{!!busy}}"/>DeepSeek AI</label></radio-group><navigator wx:if="{{useAI}}" url="/pages/settings/index" class="line">个人 API Key 设置 ›</navigator></view>
+      <view wx:if="{{note}}"><radio-group class="switch" bindchange="toggleAI"><label><radio color="#49666b" value="rules" checked="{{!useAI}}" disabled="{{!!busy}}"/>本地规则</label><label><radio color="#49666b" value="ai" checked="{{useAI}}" disabled="{{!!busy}}"/>DeepSeek AI</label></radio-group><navigator wx:if="{{useAI}}" url="/pages/settings/index?section=ai" class="line">个人 API Key 设置 ›</navigator></view>
     <view wx:if="{{error}}" class="notice error">当前仍是原草稿。{{error}}</view>
     <button disabled="{{!!busy || !note}}" loading="{{busy === '正在拟方'}}" bindtap="generate">按意见重新拟方</button>
     <button class="quiet" disabled="{{!!busy}}" bindtap="backToPick">返回本单制作设置</button>
@@ -109,7 +110,7 @@
     <view class="heading">准备这杯咖啡</view>
     <view>{{modes[modeIndex].text}} · {{draft.payload.doseGrams}} g</view>
     <view wx:if="{{gear}}" class="line">{{gearName}} · 研磨度 {{plannedSetting}}</view>
-    <picker range="{{drippers}}" value="{{dripperIndex}}" bindchange="chooseDripper" disabled="{{!!busy || rinseDone}}"><view class="field">{{drippers[dripperIndex]}} · 可更换</view></picker>
+    <view class="line">滤杯 · {{drippers[dripperIndex].name}}</view>
     <block wx:if="{{modeIndex !== 2}}">
       <view class="switch"><text>预热并润纸 · 92℃ / {{rinseMl}} ml</text><switch color="#49666b" checked="{{rinse}}" bindchange="toggleRinse" disabled="{{!!busy || rinseDone}}"/></view>
       <view wx:if="{{rinse && !rinseDone}}">

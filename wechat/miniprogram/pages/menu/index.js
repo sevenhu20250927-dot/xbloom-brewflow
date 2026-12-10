@@ -53,13 +53,14 @@ Page({
     this.recs = {}
     const info = wx.getAccountInfoSync?.().miniProgram
     const version = (info?.envVersion === 'release' && info.version) || config.version
-    this.setData({day:bucketDay(),version,scope:options.scope === 'taste' ? 'taste' : 'daily'})
-    wx.setNavigationBarTitle({title:'今日咖啡豆单 · v'+version})
+    const preferencesOnly = options.section === 'preferences'
+    this.setData({preferencesOnly,day:bucketDay(),version,scope:options.scope === 'taste' ? 'taste' : 'daily'})
+    wx.setNavigationBarTitle({title:preferencesOnly ? '用户口味偏好' : '今日咖啡豆单 · v'+version})
   },
   onShow() { this.loadMenu() },
   loadMenu() {
     this.reload()
-    if (wx.cloud && config.cloudEnv && !getApp().globalData.cloudEnv) {
+    if (!this.data.preferencesOnly && wx.cloud && config.cloudEnv && !getApp().globalData.cloudEnv) {
       store.syncInventory().then(()=>this.reload()).catch(err=>this.setData({error:err.message || '私人豆库同步失败，请重试。'}))
     }
   },
@@ -70,7 +71,9 @@ Page({
       if (n !== this.serial) return
       this.snapshot = state
       const isOperator = state.viewer.role === 'operator'
-      const {key,people,index:personIndex} = menuSelection(state)
+      const {key,people,index} = menuSelection(state)
+      const selected = this.data.preferencesOnly ? people.findIndex(p=>same(p.id,this.settingsPerson)) : -1
+      const personIndex = selected < 0 ? index : selected
       this.selectionKey = key
       this.setData({loading:false,isOperator,people,personIndex,day:bucketDay(),error:''})
       this.renderMenu()
@@ -81,6 +84,12 @@ Page({
   renderMenu() {
     const state = this.snapshot, person = this.data.people[this.data.personIndex]
     if (!state || !person) { this.setData({personName:'',preference:'',cards:[],orders:[]}); return }
+    const profile = state.preferences.find(p => same(p.person_id,person.id))
+    this.setData({personName:person.name,
+      preference:profile?.preference_text || '', targetRatio:profile?.target_ratio || 16,
+      ratioConfirmed:profile?.target_ratio != null, bypassMl:profile?.bypass_ml || 0,
+      bypassPercent:profile?.bypass_percent || 0,recipePrompt:profile?.recipe_prompt || '' })
+    if (this.data.preferencesOnly) return
     const orders = ordersFor(state,person.id)
     const pending = orders.filter(o => ['ordered','brewing','needs_review'].includes(o.status) && ['xbloom','grind_own'].includes(o.mode))
     const query = this.data.query.trim().toLowerCase()
@@ -121,16 +130,14 @@ Page({
         roastDate:b.roast_date || '',age:roastAgeDays(b.roast_date,day),flavor:b.flavor,story:rec?.story || '',reason:rec?.reason || '', canOrder:b.remaining_grams >= 8,
         existing:existing?.id || '', statusLabel:existing?.statusLabel || '' }
     })
-    const profile = state.preferences.find(p => same(p.person_id,person.id))
     const waiting = orders.filter(o => o.status === 'ordered')
-    this.setData({ cards,orders:waiting,activeOrders:waiting.length,filters,selected,filtered:Object.keys(selected).length>0 || this.data.ageIndex>0,personName:person.name,hasAI:!!this.recs[person.id],
-      preference:profile?.preference_text || '', targetRatio:profile?.target_ratio || 16,
-      ratioConfirmed:profile?.target_ratio != null, bypassMl:profile?.bypass_ml || 0,
-      bypassPercent:profile?.bypass_percent || 0,recipePrompt:profile?.recipe_prompt || '' })
+    this.setData({cards,orders:waiting,activeOrders:waiting.length,filters,selected,filtered:Object.keys(selected).length>0 || this.data.ageIndex>0,hasAI:!!this.recs[person.id]})
   },
   choosePerson(e) {
     if (this.data.busy) return
-    wx.setStorageSync(this.selectionKey,this.data.people[Number(e.detail.value)].id)
+    const selected = this.data.people[Number(e.detail.value)].id
+    if (this.data.preferencesOnly) this.settingsPerson = selected
+    else wx.setStorageSync(this.selectionKey,selected)
     this.setData({personIndex:Number(e.detail.value),editingPreference:false,notice:'',error:''})
     this.renderMenu()
   },
@@ -270,7 +277,8 @@ Page({
       const saved = this.data.adding
         ? await store.createProfile({...this.preferenceChanges,name,request_id:this.createKey})
         : await store.savePreference({...this.preferenceChanges,person_id:this.editPersonId})
-      wx.setStorageSync(this.selectionKey,saved.person_id)
+      if (this.data.preferencesOnly) this.settingsPerson = saved.person_id
+      else wx.setStorageSync(this.selectionKey,saved.person_id)
       delete this.recs[saved.person_id]
       this.setData({editingPreference:false,notice:'已保存用户资料'})
       await this.reload()
@@ -286,7 +294,7 @@ Page({
     this.setData({busy:'删除用户',error:'',notice:''})
     try {
       await store.removeProfile({person_id:person.id})
-      wx.removeStorageSync(this.selectionKey)
+      if (!this.data.preferencesOnly || same(wx.getStorageSync(this.selectionKey),person.id)) wx.removeStorageSync(this.selectionKey)
       delete this.recs[person.id]
       this.setData({editingPreference:false,notice:'已删除用户「'+person.name+'」'})
       await this.reload()

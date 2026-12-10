@@ -430,3 +430,107 @@ for (const [model,name,setting] of [['zp6','ZP6','4.5'],['df64_lsv3','DF64 + LSV
     assert.equal(after.beans.find(b=>b.id===beanId).remaining_grams,75)
   })
 }
+
+test('从器材设置到 DeepSeek 请求：首拟和修方仅带当杯磨与滤杯的提示词',async t=>{
+  await localLedger(t)
+  function page(spec) {
+    return {...spec,data:structuredClone(spec.data),setData(patch){Object.assign(this.data,patch)}}
+  }
+  function definition(path) {
+    let spec
+    global.Page = value=>{spec=value}
+    try {
+      delete require.cache[require.resolve(path)]
+      require(path)
+      return spec
+    } finally { delete global.Page }
+  }
+  const equipment=definition('../miniprogram/pages/equipment/index')
+  const picker=definition('../miniprogram/pages/c40/index')
+  const event=id=>({currentTarget:{dataset:{id}}})
+  const input=value=>({detail:{value}})
+  const c40Note='这台 C40 细粉偏多，留意尾段流速。'
+  const v60Note='这只 V60 下水较快，关注中段甜感。'
+  const ownMillNote='另一台同名 C40 的专属提示。'
+  const flatNote='平底滤杯的专属提示。'
+  const xbNote='内置磨的专属提示。'
+  async function saveNote(kind,id,note) {
+    const pg=page(equipment)
+    pg.setData({kind})
+    await pg.reload()
+    pg.edit(event(id))
+    pg.typePrompt(input(note))
+    await pg.change(event())
+    assert.equal(pg.data.error,'')
+    assert.equal(pg.data.rows.find(row=>row.id===id).recipe_prompt || '',note)
+  }
+  const second=await store.addGrinder({request_id:'second-mill',name:'C40',c40:true})
+  await saveNote('grinders','primary-c40',c40Note)
+  await saveNote('grinders',second.id,ownMillNote)
+  await saveNote('grinders','xbloom-internal',xbNote)
+  await saveNote('drippers','v60',v60Note)
+  await saveNote('drippers','flat',flatNote)
+  wx.setStorageSync('brewflow-personal-deepseek-v1','offline-simulation')
+  wx.getStorage=opts=>opts.success({data:wx.getStorageSync(opts.key)})
+  const prompts=[]
+  wx.request=opts=>{
+    assert.equal(opts.url,'https://api.deepseek.com/chat/completions')
+    assert.equal(opts.method,'POST')
+    const msg=opts.data.messages[0].content
+    prompts.push(msg)
+    const content=msg.split('\n输出 JSON，字段示例：')[1]
+    opts.success({statusCode:200,data:{choices:[{finish_reason:'stop',message:{content}}]}})
+  }
+  async function prepare(millId,dripperId) {
+    let query={}
+    if (millId) {
+      const select=page(picker)
+      select.onLoad({order_id:orderId,revision:'3'})
+      await select.onShow()
+      select.chooseGrinder(event(millId))
+      select.chooseAxle(input('standard'))
+      select.typeSetting(input('24'))
+      wx.navigateTo=opts=>{query=Object.fromEntries(new URL('https://fixture.test'+opts.url).searchParams)}
+      await select.continueToStudio()
+      assert.equal(select.data.error,'')
+      assert.equal(query.entry,'grinder')
+    }
+    const pg=page(studio)
+    let loaded
+    pg.reload=function(){return loaded=studio.reload.call(this)}
+    pg.onLoad(query)
+    await loaded
+    if (!millId) await pg.startXBloom(event(orderId))
+    const index=pg.data.drippers.findIndex(row=>row.id===dripperId)
+    assert.notEqual(index,-1)
+    pg.chooseDripper(input(index))
+    assert.equal(pg.data.useAI,true)
+    return pg
+  }
+  async function capture(pg,expected,revision=false) {
+    const count=prompts.length
+    await pg.generate()
+    assert.equal(prompts.length,count+1,pg.data.error)
+    assert.equal(pg.data.error,'')
+    assert.equal(pg.data.phase,'review')
+    const message=prompts.at(-1)
+    const data=JSON.parse(message.split('资料 JSON：')[1].split('\n输出约束：')[0])
+    assert.equal(!!data.revision,revision)
+    assert.deepEqual(data.request.equipment_notes,expected)
+    assert.equal(data.request.personal_recipe_prompt,'保留花香')
+    for (const note of [c40Note,ownMillNote,v60Note,flatNote,xbNote]) {
+      assert.equal(message.includes(note),Object.values(expected).some(item=>item.note===note))
+    }
+    return data.request
+  }
+  const pg=await prepare('primary-c40','v60')
+  const both={grinder:{name:'C40',note:c40Note},dripper:{name:'V60',note:v60Note}}
+  const request=await capture(pg,both)
+  assert.deepEqual(request.c40,{axle:'standard',clicks:24})
+  pg.setNote(input('保持当前参数'))
+  await capture(pg,both,true)
+  await capture(await prepare(second.id,'flat'),{grinder:{name:'C40',note:ownMillNote},dripper:{name:'默认平底滤杯',note:flatNote}})
+  await capture(await prepare(null,'v60'),{grinder:{name:'xBloom 内置磨',note:xbNote},dripper:both.dripper})
+  await saveNote('grinders','primary-c40','')
+  await capture(await prepare('primary-c40','v60'),{dripper:both.dripper})
+})

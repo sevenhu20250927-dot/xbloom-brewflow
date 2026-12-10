@@ -2,19 +2,7 @@ const store = require('../../lib/store')
 const mills = require('../../lib/grinders')
 const same = (a,b) => a != null && b != null && String(a) === String(b)
 
-function availableGrinders(recipes, saved) {
-  // Keep the physical IDs and last-used axle of mills in earlier cups.
-  const unique = new Map()
-  for (const recipe of recipes) {
-    const gear = mills.gearOf(recipe)
-    if (!gear?.grinder_id || unique.has(gear.grinder_id)) continue
-    unique.set(gear.grinder_id,{id:gear.grinder_id,model:gear.model || 'c40',name:gear.name,axle:gear.axle || ''})
-  }
-  for (const row of saved || []) if (!unique.has(row.id)) unique.set(row.id,row)
-  const preset = unique.get('primary-c40') || {id:'primary-c40',model:'c40',name:'C40'}
-  unique.delete(preset.id)
-  return [preset,...unique.values()]
-}
+const {grinderList} = require('../../lib/equipment')
 
 Page({
   data:{loading:true,ready:false,busy:false,error:'',orderTitle:'',model:'',
@@ -40,7 +28,7 @@ Page({
       const {state,order} = await this.readOrder()
       if (this.closed || serial !== this.reloadSerial) return
       this.revision = order.revision || 0
-      const grinders = availableGrinders(state.recipes,state.grinders)
+      const grinders = grinderList(state.recipes,state.grinders).filter(row=>!row.archived)
       const owner = state.viewer.account || 'shared'
       const reset = owner !== this.owner || !grinders.some(row=>row.id===this.data.grinderId)
       this.owner = owner
@@ -48,7 +36,8 @@ Page({
       const bean = state.beans.find(row => same(row.id,order.bean_id))
       this.setData({loading:false,ready:true,orderTitle:[person?.name,bean?.name].filter(Boolean).join(' · '),
         grinders})
-      if (reset) this.selectMill(grinders[0])
+      if (reset && grinders.length) this.selectMill(grinders[0])
+      else if (!grinders.length) this.setData({grinderId:'',model:'',setting:''})
     } catch (err) {
       if (!this.closed && serial === this.reloadSerial) this.setData({loading:false,error:err.message || String(err)})
     }

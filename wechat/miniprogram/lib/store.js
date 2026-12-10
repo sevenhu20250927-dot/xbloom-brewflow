@@ -147,6 +147,7 @@ function queuedLocal(identity,action,data) {
 async function cloudCall(env, action, data) {
   async function send(name, params) {
     const response = await wx.cloud.callFunction({name:'coffee',config:{env},data:{action:name,data:params,record_view:'c40',external_grinders:true}})
+    if (response.result?.message === '未知操作' && name === 'saveEquipment') throw Error('请更新共享工作室的 coffee 云函数后再管理器材。')
     if (response.result?.message === '未知操作' && ['retryFailedBrew','voidFailedOrder'].includes(name)) {
       throw Error('共享工作室需要更新 coffee 云函数后才能处理失败订单。')
     }
@@ -184,6 +185,12 @@ async function cloudCall(env, action, data) {
   }
   // Older shared workspaces accept the old preference write and silently discard
   // its new fields. A distinct operation lets both versions reject unsafe writes.
+  if (['saveEquipment','addGrinder'].includes(action) && data.recipe_prompt !== undefined) {
+    try { return await send('v2-equipment/'+action,data) } catch (err) {
+      if (err.message === '未知操作') throw Error('请更新共享工作室的 coffee 云函数后再保存器材提示词。')
+      throw err
+    }
+  }
   const c40Write = ['c40','external'].includes(data.mode) && ['saveRecipe','beginBrew'].includes(action)
   if (c40Write || ['savePreference','createProfile','saveFeedback','saveRecipe','saveBean','importBean'].includes(action)) {
     const customPreference=data.recipe_prompt!==undefined || data.bypass_percent!==undefined ||
@@ -222,7 +229,7 @@ function scheduleSync() {
   },500)
 }
 module.exports = {requestId,syncInventory,scheduleSync}
-for (const action of ['state','brewDetail','addGrinder','saveBean','importBean','createOrder','updateOrder','cancelOrder','saveRecipe','beginBrew','retryFailedBrew','voidFailedOrder','finishBrew','saveFeedback','savePreference','createProfile','removeProfile','saveExperience']) {
+for (const action of ['state','brewDetail','addGrinder','saveEquipment','saveBean','importBean','createOrder','updateOrder','cancelOrder','saveRecipe','beginBrew','retryFailedBrew','voidFailedOrder','finishBrew','saveFeedback','savePreference','createProfile','removeProfile','saveExperience']) {
   module.exports[action] = async data => {
     const result = await call(action,data)
     if (['saveBean','importBean','finishBrew'].includes(action)) scheduleSync()

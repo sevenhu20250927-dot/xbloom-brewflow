@@ -1,12 +1,27 @@
 const ai = require('../../lib/personal-deepseek')
 const knowledge = require('../../lib/published-knowledge')
 const ble = require('../../lib/ble')
+const sections = {ai:'AI 设置',machine:'xBloom 连接',knowledge:'经验库'}
 Page({
-  data:{configured:false,busy:false,notice:'',error:'',knowledgeError:'',knowledgeNotice:'',resetForm:true},
+  data:{section:'',title:'设置',configured:false,busy:false,notice:'',error:'',knowledgeError:'',knowledgeNotice:'',resetForm:true},
+  onLoad(options = {}) {
+    const section = Object.keys(sections).includes(options.section) ? options.section : ''
+    const title = sections[section] || '设置'
+    this.setData({section,title})
+    wx.setNavigationBarTitle({title})
+  },
   async onShow() {
-    try { this.setData({savedMachine:ble.rememberedDevice(),machineError:''}) }
-    catch (_) { this.setData({machineError:'无法读取本机保存的 xBloom，请重新打开设置。'}) }
-    this.setData({configured:ai.configured(),canEdit:false,knowledgeError:'',knowledgeNotice:''})
+    if (this.data.section === 'ai') {
+      this.setData({configured:ai.configured()})
+      return
+    }
+    if (this.data.section === 'machine') {
+      try { this.setData({savedMachine:ble.rememberedDevice(),machineError:''}) }
+      catch (_) { this.setData({machineError:'无法读取本机保存的 xBloom，请重新打开设置。'}) }
+      return
+    }
+    if (this.data.section !== 'knowledge') return
+    this.setData({canEdit:false,knowledgeError:'',knowledgeNotice:''})
     try { this.setData({canEdit:(await knowledge.request('identity')).canEdit === true}) }
     catch (err) { this.setData({knowledgeError:err.message || '暂时无法读取经验库权限，请稍后重试。'}) }
   },

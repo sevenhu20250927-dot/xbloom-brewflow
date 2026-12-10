@@ -42,7 +42,7 @@
         <view>豆袋识别未完成</view><view>{{scanError}}</view>
         <button size="mini" bindtap="edit" disabled="{{busy}}">改为手动录入</button>
       </view>
-      <navigator url="/pages/settings/index" class="muted">个人 AI 设置 ›</navigator>
+      <navigator url="/pages/settings/index?section=ai" class="muted">个人 AI 设置 ›</navigator>
     </view>
     <view wx:if="{{operator}}" class="actions"><button disabled="{{busy}}" bindtap="edit">录入新豆</button><button disabled="{{busy}}" bindtap="pick">从微信文件导入</button></view>
     <view wx:if="{{importList.length}}" class="card"><view class="name">选择要导入的豆卡</view><view class="muted">相同编号仅首次入库，再次导入会保留当前余量。</view>

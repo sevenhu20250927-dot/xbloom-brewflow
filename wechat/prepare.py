@@ -38,6 +38,7 @@ coffee = HERE / "cloudfunctions/coffee"
 shutil.copyfile(client / "cup-feedback.js", coffee / "cup-feedback.js")
 shutil.copyfile(client / "bypass-preference.js", coffee / "bypass-preference.js")
 shutil.copyfile(client / "grinders.js", coffee / "grinders.js")
+shutil.copyfile(client / "equipment.js", coffee / "equipment.js")
 shutil.copyfile(client / "local-store.js", coffee / "domain.js")
 # Stale generated files would otherwise be included in the next upload.
 for name in ("planner.json", "plan-schema.js"):

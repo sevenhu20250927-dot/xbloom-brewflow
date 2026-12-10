@@ -9,6 +9,7 @@
     "pages/records/index",
     "pages/inventory/index",
     "pages/settings/index",
+    "pages/equipment/index",
     "pages/knowledge/index"
   ],
   "subPackages": [

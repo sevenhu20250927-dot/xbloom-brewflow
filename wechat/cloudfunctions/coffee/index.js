@@ -51,7 +51,8 @@ exports.main = async (event) => {
     const profileWrite=['v2-pref/savePreference','v2-pref/createProfile'].includes(event.action)
     const c40Write = ['v2-c40/saveRecipe','v2-c40/beginBrew'].includes(event.action)
     const externalWrite = ['v2-external/saveRecipe','v2-external/beginBrew'].includes(event.action)
-    const action = externalWrite ? event.action.slice('v2-external/'.length) : c40Write ? event.action.slice('v2-c40/'.length) : profileWrite ? event.action.slice('v2-pref/'.length) :
+    const equipmentWrite = ['v2-equipment/saveEquipment','v2-equipment/addGrinder'].includes(event.action)
+    const action = equipmentWrite ? event.action.slice('v2-equipment/'.length) : externalWrite ? event.action.slice('v2-external/'.length) : c40Write ? event.action.slice('v2-c40/'.length) : profileWrite ? event.action.slice('v2-pref/'.length) :
       v2Writes.some(name => 'v2/'+name === event.action) ? event.action.slice(3) : event.action
     function view(handle) {
       const db = adapter(handle)

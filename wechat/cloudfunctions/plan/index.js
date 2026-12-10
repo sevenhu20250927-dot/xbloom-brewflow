@@ -129,7 +129,7 @@ exports.main = async event => {
   const owner = !identity ? null : identity === process.env.COFFEE_OPERATOR_OPENID ? 1 :
     identity === process.env.COFFEE_GUEST_OPENID ? 2 : null
   if (!owner) return {ok:false,message:'当前微信用户尚未获准访问此工作室'}
-  const versioned=/^(v2|v2-pref|v2-c40|v2-external)\/(submit|status)$/.exec(event.action)
+  const versioned=/^(v2|v2-pref|v2-c40|v2-external|v2-equipment)\/(submit|status)$/.exec(event.action)
   const submit = event.action === 'submit' || versioned?.[2]==='submit'
   const id = submit ? event.request_id : event.id
   if ((!submit && event.action !== 'status' && !versioned) || typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(id)) {

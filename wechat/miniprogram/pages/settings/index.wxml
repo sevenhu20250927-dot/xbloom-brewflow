@@ -1,12 +1,25 @@
 <view class="wrap">
   <view class="gallery-heading">
     <view class="gallery-copy">
-      <view class="title">AI 设置</view>
+      <view class="title">{{title}}</view>
     </view>
     <view class="gallery-art art-window art-settings" aria-hidden="true">
       <image class="art-image" src="/art/settings.jpg" mode="widthFix"/>
     </view>
   </view>
+  <block wx:if="{{!section}}">
+    <view class="card settings-links">
+      <navigator url="/pages/settings/index?section=ai">AI 设置 <text>›</text></navigator>
+      <navigator url="/pages/menu/index?section=preferences">用户口味偏好 <text>›</text></navigator>
+    </view>
+    <view class="card settings-links">
+      <navigator url="/pages/equipment/index?kind=grinders">磨豆机管理 <text>›</text></navigator>
+      <navigator url="/pages/equipment/index?kind=drippers">滤杯管理 <text>›</text></navigator>
+      <navigator url="/pages/settings/index?section=machine">xBloom 连接 <text>›</text></navigator>
+    </view>
+    <view class="card settings-links"><navigator url="/pages/settings/index?section=knowledge">经验库 <text>›</text></navigator></view>
+  </block>
+  <block wx:if="{{section === 'ai'}}">
   <view class="card"><view class="name">个人 DeepSeek</view>
     <view class="muted">{{configured?'本机已保存个人 Key':'尚未配置个人 Key'}}。费用计入这个 Key 的账户。更换手机后需要重新填写。</view>
     <view class="muted">请从 DeepSeek 开放平台（platform.deepseek.com）的「API keys」复制完整密钥。已隐藏为星号的密钥请重新创建。</view>
@@ -18,13 +31,14 @@
     <view wx:if="{{notice}}" class="muted" role="status">{{notice}}</view><view wx:if="{{error}}" class="error">{{error}}</view>
   </view>
   <view class="muted">AI 拟方会把本杯豆卡和相关品饮资料发送给 DeepSeek。拍袋识别会发送你选中的照片。本地规则可离线拟方。</view>
-  <view class="card"><view class="name">xBloom 连接</view>
+  </block>
+  <view wx:if="{{section === 'machine'}}" class="card"><view class="name">xBloom 连接</view>
     <view wx:if="{{savedMachine}}" class="muted">已记住 {{savedMachine.name}}，准备制作时会自动连接。</view>
     <view wx:elif="{{!machineError}}" class="muted">尚未记住机器。首次在制作台连接成功后，下次会自动连接。</view>
     <button wx:if="{{savedMachine}}" size="mini" bindtap="forgetMachine">清除已记住的机器</button>
     <view wx:if="{{machineError}}" class="error" role="alert">{{machineError}}</view>
   </view>
-  <view class="card"><view class="name">经验库</view>
+  <view wx:if="{{section === 'knowledge'}}" class="card"><view class="name">经验库</view>
     <navigator url="/guide/index">七套冲煮骨架选型图 · v1.9.7 ›</navigator>
     <navigator wx:if="{{canEdit}}" url="/pages/knowledge/index">经验库管理 ›</navigator>
     <button size="mini" bindtap="copyBinding">复制我的账号绑定码</button>

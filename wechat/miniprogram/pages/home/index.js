@@ -10,7 +10,7 @@ Page({
       {page:'inventory', title:'豆库'},
       {page:'records', title:'冲煮记录'},
       {page:'order-history', title:'点单历史', art:'menu'},
-      {page:'settings', title:'AI 设置'},
+      {page:'settings', title:'设置', kicker:'AI、器材与口味'},
     ],
   },
   onShow() {

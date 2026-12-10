@@ -1,5 +1,6 @@
 const {requestId} = require('./store')
 const mills = require('./grinders')
+const {dripperList} = require('./equipment')
 const {frames} = require('./protocol')
 
 const personal = require('./personal-deepseek')
@@ -34,7 +35,7 @@ async function deepseek(input,state) {
   const pref=input.preference || {}
   // Guests see only their own orders. Only the workspace can advertise C40 support.
   const requiresC40=!!input.c40 || input.task==='recommendation' && state.c40_supported===true
-  const version=input.grinder ? 'v2-external' : requiresC40 ? 'v2-c40' : pref.recipe_prompt || pref.bypass_percent!=null || (pref.bypass_ml && pref.bypass_ml!==10) ? 'v2-pref' : 'v2'
+  const version=input.equipment_notes ? 'v2-equipment' : input.grinder ? 'v2-external' : requiresC40 ? 'v2-c40' : pref.recipe_prompt || pref.bypass_percent!=null || (pref.bypass_ml && pref.bypass_ml!==10) ? 'v2-pref' : 'v2'
   call({action:version+'/submit',request_id:id,input}).then(reply=>{ submitted = reply },()=>{})
   const start = Date.now()
   while (Date.now() - start < 325000) {
@@ -112,6 +113,15 @@ async function plan(options) {
     ...contract.planningHistory(bean.id,person_id,state,options.c40 || options.grinder),preference:{...pref,person_id},
     revision:currentDraft ? {current_payload:currentDraft.payload,skeleton:currentDraft.skeleton,note} : null}
   if (!options.useAI) return rule(input)
+  const gear = options.grinder || options.c40
+  const grinder = gear ? (state.grinders || []).find(row=>row.id===gear.grinder_id)
+    : mode==='xbloom' ? state.internalGrinder : null
+  const dripper = dripperList(state.drippers).find(row=>row.id===options.dripperId)
+  const notes = {}
+  for (const [kind,row] of [['grinder',grinder],['dripper',dripper]]) {
+    if (row && !row.archived && row.recipe_prompt?.trim()) notes[kind] = {name:row.name, note:row.recipe_prompt.trim()}
+  }
+  if (Object.keys(notes).length) input.equipment_notes = notes
   input.bean=project(bean,beanFields)
   let draft
   if (personal.configured()) {

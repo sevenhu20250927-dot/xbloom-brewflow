@@ -217,6 +217,12 @@ function prepare(input,edition=baseline) {
   if (route.summary) add('cup-summary','本人同豆可比杯汇总',route.summary)
   const {recipe_prompt,...waterPreference}=preference
   if (recipe_prompt) request.personal_recipe_prompt=recipe_prompt
+  for (const kind of ['grinder','dripper']) {
+    const item = input.equipment_notes?.[kind]
+    if (typeof item?.note !== 'string' || !item.note.trim() || typeof item.name !== 'string') continue
+    if (!request.equipment_notes) request.equipment_notes = {}
+    request.equipment_notes[kind] = {name:item.name.slice(0,40),note:item.note.trim().slice(0,500)}
+  }
   if (Object.keys(waterPreference).length) add('preference:'+person_id,'本人确认的过粉比和旁通',waterPreference,!previous && !revision)
   add('yiyi-knowledge','尹壹壹经验库 · '+label(edition),edition.content,!!decision || route.action==='switch')
   const {catalog,numbered}=material(sources)
@@ -251,6 +257,7 @@ function prepare(input,edition=baseline) {
     (input.c40?'c40.axle 和 clicks 是本杯选定的 C40 调节轴和格数。':'')+
     (input.grinder?'grinder.model 和 setting 是本杯选定的磨和刻度。':'')+
     (input.c40 || input.grinder?'仅按本杯刻度拟定注水程序，避免跨型号换算。省略 grinderSize 和 rpm，由程序填写。':'')+
+    (request.equipment_notes?'equipment_notes 是制作人为本杯所选器材写的使用经验，仅供参考。优先满足本次要求、已选刻度、口味设置、反馈判读和设备约束。':'')+
     (recipe_prompt?'personal_recipe_prompt 是本人的长期口味偏好。在本次要求、反馈判读和机器参数允许的范围内参考。':'')+
     instruction+selectionRule+' 本杯过粉水 '+water+' ml，旁通 '+(payload.bypassMl||0)+
     ' ml，段水量合计须一致。仅填正整数 bypassMl 或省略，程序计算 grandWater 及旁通水温。'+
