@@ -298,8 +298,19 @@ async function apply(db, action, p, viewer) {
       source:text(typeof p.source === 'string' ? p.source : (p.provider || ''),320),
       provenance:text(p.provenance,1600), parent_id:parent ? parent.id : null, created_at:now})
   }
-  if (action === 'beginBrew') {
+  if (action === 'voidFailedOrder') {
     operator(viewer)
+    const failed = await required(db,'brews',p.failed_brew_id)
+    const order = await required(db,'orders',failed.order_id)
+    check(failed.status === 'failed' && order.brew_id === failed.id,'这份订单已有其他杯次，请刷新记录')
+    if (order.status === 'cancelled') return order
+    check(order.status === 'failed','只能作废已确认制作失败的订单')
+    return db.put('orders',{...order,status:'cancelled'})
+  }
+  if (action === 'beginBrew' || action === 'retryFailedBrew') {
+    operator(viewer)
+    const retryOf = action === 'retryFailedBrew' ? id(p.failed_brew_id) : null
+    if (retryOf) check(p.order_id,'重试须关联原订单')
     const brewId = requestKey(p)
     const existing = await db.get('brews',brewId)
     const beanId = id(p.bean_id), recipeId = id(p.recipe_id)
@@ -319,7 +330,11 @@ async function apply(db, action, p, viewer) {
     if (existing) {
       check(existing.bean_id === beanId && existing.recipe_id === recipeId && existing.order_id === orderId &&
         (!actual || Object.keys(actual).every(k => existing[k] === actual[k])) &&
-        existing.mode === use,'请求编号已用于其他杯次')
+        (existing.retry_of || null) === retryOf && existing.mode === use,'请求编号已用于其他杯次')
+      if (retryOf) {
+        const order = await required(db,'orders',orderId)
+        check(existing.status === 'brewing' && order.status === 'brewing' && order.brew_id === existing.id,'本次重试已处理，请查看冲煮记录')
+      }
       return existing
     }
     const bean = await required(db,'beans',beanId)
@@ -333,13 +348,21 @@ async function apply(db, action, p, viewer) {
     let owner
     if (orderId) {
       const o = await required(db,'orders',orderId)
-      check(o.bean_id === beanId && (o.mode === use || tracked) && o.status === 'ordered','订单与本杯不符或已开始制作')
+      check(o.bean_id === beanId && (o.mode === use || tracked),'订单与本杯制作方式或豆子不符')
+      if (retryOf) {
+        const failed = await required(db,'brews',retryOf)
+        check(o.status === 'failed' && o.brew_id === failed.id && failed.status === 'failed' &&
+          failed.order_id === o.id && failed.recipe_id === recipeId && failed.mode === use,'原单或配方已变化，请重新查看失败记录')
+        const pending = await pendingOrder(db,o.person_id,o.mode,beanId)
+        check(!pending,'这位点单人已有同豆同方式的待处理订单，请先处理那一单')
+        await db.put('open_orders',{id:o.person_id+'-'+o.mode+'-'+beanId,order_id:o.id})
+      } else check(o.status === 'ordered','订单已开始制作')
       check((p.expected_revision || 0) === (o.revision || 0),'订单已修改，请重新接单并审核配方')
       owner = o.person_id
       await db.put('orders',Object.assign({},o,{status:'brewing',brew_id:brewId}))
     } else owner = await person(db,viewer,p.person_id)
     return db.put('brews',{id:brewId, bean_id:beanId, recipe_id:recipeId, order_id:orderId, person_id:owner,
-      ...actual,mode:use,status:'brewing',observations:{},consumption_g:null,created_at:now})
+      ...(retryOf ? {retry_of:retryOf} : {}),...actual,mode:use,status:'brewing',observations:{},consumption_g:null,created_at:now})
   }
   if (action === 'finishBrew') {
     operator(viewer)
@@ -359,7 +382,10 @@ async function apply(db, action, p, viewer) {
       check(bean.remaining_grams >= grams,'库存不足以扣除实际耗豆，请核对')
       await db.put('beans',Object.assign({},bean,{remaining_grams:Math.round((bean.remaining_grams-grams)*1000)/1000,updated_at:now}))
     }
-    if (order) await db.put('orders',Object.assign({},order,{status:p.status}))
+    // An older failed cup may still receive its first known consumption after a retry or void.
+    if (order && !['completed','failed'].includes(b.status) && (!order.brew_id || order.brew_id === b.id)) {
+      await db.put('orders',Object.assign({},order,{status:p.status}))
+    }
     return db.put('brews',Object.assign({},b,{status:p.status,observations:obs,
       consumption_g:p.status === 'needs_review' ? null : grams, finished_at:now}))
   }

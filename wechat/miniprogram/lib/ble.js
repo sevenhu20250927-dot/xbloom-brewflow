@@ -267,7 +267,10 @@ async function stage(s,payload,mode,rinse = false) {
   const packets = p.frames(payload,mode)
   ensureSize(s,packets)
   if (s.armed || (s.run && !(s.run.ended && s.run.confirmed && s.run.rinse))) throw Error('本会话已有操作，请核对结果后重新连接')
-  if (!s.state || s.state === 'loading') await waitFor(s,s.seq,e => e.kind === 'state' && e.state !== 'loading')
+  if (s.run?.rinse && s.state !== 'idle') {
+    status(s,'waiting_idle','润纸已结束，正在等机器回到空闲。')
+    await waitFor(s,s.seq,e => e.state === 'idle')
+  } else if (!s.state || s.state === 'loading') await waitFor(s,s.seq,e => e.kind === 'state' && e.state !== 'loading')
   if (s.state !== 'idle' || (s.info && s.info.waterOk === false)) throw Error(s.info && s.info.waterOk === false ? '机器水箱缺水，请检查后重新连接' : '机器尚未回到空闲，请查看面板')
   let since
   try {
@@ -278,7 +281,11 @@ async function stage(s,payload,mode,rinse = false) {
     }
     await waitFor(s,since,e => e.state === 'armed')
     if (s.state !== 'armed') throw Error('机器已离开装载就绪状态')
-  } catch (err) { s.uncertain = true; throw err }
+  } catch (err) {
+    s.uncertain = true
+    if (!s.closed) emit(s,'error',{message:'配方装载状态未确认，请查看面板后重新连接。'})
+    throw err
+  }
   s.armed = true
   s.pours = payload.recipe.pours.map(pour => ({...pour}))
   s.isRinse = rinse

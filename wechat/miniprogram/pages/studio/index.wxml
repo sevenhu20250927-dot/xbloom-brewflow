@@ -121,10 +121,10 @@
       <button wx:for="{{devices}}" wx:key="deviceId" data-id="{{item.deviceId}}" bindtap="connect" disabled="{{!!busy}}">连接 {{item.name || 'xBloom'}}（{{item.RSSI}} dBm）</button>
       <view wx:if="{{connected}}" class="line">已连接 · {{deviceName}}</view>
       <view wx:if="{{status}}" class="notice">{{status}}</view>
-      <button wx:if="{{connected && machineBlocked}}" bindtap="reconnect" disabled="{{!!busy}}">已处理面板提示，重新连接</button>
+      <button wx:if="{{connected && (machineBlocked || retryLoad)}}" bindtap="reconnect" disabled="{{!!busy}}">核对面板后重新连接</button>
       <button wx:if="{{connected && !machineBlocked && rinse && !rinseDone}}" class="main" disabled="{{!!busy}}" loading="{{!!busy}}" bindtap="runRinse">放水润纸</button>
     </block>
-    <button wx:if="{{modeIndex === 2 || (connected && !machineBlocked && (!rinse || rinseDone))}}" class="main" disabled="{{!!busy}}" loading="{{!!busy}}" bindtap="startCup">{{modeIndex === 2 ? '开始手冲记录' : rinseDone ? '已倒水并放回杯子，继续冲煮' : '按本配方开始冲煮'}}</button>
+    <button wx:if="{{modeIndex === 2 || (connected && !machineBlocked && (!rinse || rinseDone))}}" class="main" disabled="{{!!busy}}" loading="{{!!busy}}" bindtap="startCup">{{modeIndex === 2 ? '开始手冲记录' : retryLoad ? '重新发送本单配方' : rinseDone ? '已倒水并放回杯子，继续冲煮' : '按本配方开始冲煮'}}</button>
   </view>
 
   <view wx:elif="{{phase === 'running'}}" class="panel">
@@ -156,12 +156,17 @@
     <view class="finish-links"><button class="quiet" bindtap="viewRecord">查看本杯记录</button><button class="quiet" bindtap="another">返回制作台</button></view>
   </view>
   <view wx:elif="{{phase === 'result'}}" class="panel">
-    <view class="heading">{{result === 'failed' ? '制作失败' : result === 'needs_review' ? '请核对本杯结果' : '保存本杯记录'}}</view>
+    <view class="heading">{{result === 'voided' ? '订单已作废' : result === 'failed' ? '制作失败' : result === 'needs_review' ? '请核对本杯结果' : '保存本杯记录'}}</view>
     <view wx:if="{{status}}" class="notice">{{status}}</view>
     <button wx:if="{{!result && error}}" disabled="{{!!busy}}" bindtap="retrySave">重试保存本杯结果</button>
     <block wx:if="{{result === 'needs_review'}}">
       <button class="main" data-status="completed" bindtap="reconcile" disabled="{{!!busy}}">确认完成{{reviewedDose ? ' · 耗豆 ' + reviewedDose + ' g' : '并登记耗豆'}}</button>
       <button data-status="other" bindtap="reconcile" disabled="{{!!busy}}">制作失败或更正用量</button>
+    </block>
+    <block wx:if="{{result === 'failed' && failedOrder}}">
+      <view class="sub">{{resultGrams == null ? '上次耗豆量未知' : '上次耗豆 ' + resultGrams + ' g'}}</view>
+      <button class="main" bindtap="prepareFailedRetry" disabled="{{!!busy}}">按原配方重试</button>
+      <button bindtap="voidFailedOrder" disabled="{{!!busy}}">作废订单</button>
     </block>
     <button wx:if="{{result}}" class="quiet" bindtap="viewRecord">查看本杯记录</button>
     <button wx:if="{{result}}" class="quiet" bindtap="another">返回制作台</button>

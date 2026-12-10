@@ -21,7 +21,7 @@
     <button wx:if="{{error}}" bindtap="reload">重新读取</button>
   </block>
   <block wx:else>
-    <button wx:if="{{isOperator && detail.canReconcile}}" class="main" bindtap="reconcileCup" disabled="{{!!busy}}">核对本杯结果</button>
+    <button wx:if="{{isOperator && (detail.canReconcile || detail.failedOrder)}}" class="main" bindtap="reconcileCup" disabled="{{!!busy}}">{{detail.failedOrder ? '处理失败订单' : '核对本杯结果'}}</button>
     <view wx:if="{{canTaste}}" class="panel">
       <view class="record-head">
         <view class="heading">品饮记录</view>

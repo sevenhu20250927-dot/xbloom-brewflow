@@ -14,7 +14,7 @@ delete global.Page
 const machine = {deviceId:'machine-a', name:'xBloom Studio'}
 const other = {...machine, deviceId:'machine-b'}
 function page(template, data = {}) {
-  return {...template, baseRecipe:{id:1}, setData(values) { Object.assign(this.data,values) },
+  return {...template, baseRecipe:{id:1,payload:{doseGrams:15}}, setData(values) { Object.assign(this.data,values) },
     data:{...template.data, phase:'review', savedId:1, ...data}}
 }
 const choose = device => ({currentTarget:{dataset:{id:device.deviceId}}})
@@ -154,4 +154,104 @@ test('adapter already opened + available allows real connect routine to reach de
   })
   await assert.rejects(ble.connect(machine.deviceId),/fixture offline/)
   assert.equal(attempts,1)
+})
+
+for (const modeIndex of [0,1]) {
+  test('润纸后装载失败保留原单，重发后可取消或确认启动 · '+modeIndex, async t=>{
+    const cup = page(studio,{phase:'prepare',modeIndex,connected:true,orderId:'order',beanId:'bean',rinse:true,rinseDone:true})
+    const payload = {doseGrams:15}
+    cup.recipe = {id:'approved',payload}
+    let confirmed = true
+    wx.showModal = ({success})=>success({confirm:confirmed})
+    const load = t.mock.method(ble,'load',async ()=>{})
+    load.mock.mockImplementationOnce(async ()=>{throw Error('机器尚未回到空闲')})
+    const start = t.mock.method(ble,'start',async ()=>{})
+    const disarm = t.mock.method(ble,'cancel',async ()=>{})
+    const begin = t.mock.method(store,'beginBrew',async ()=>({id:'cup'}))
+    const finish = t.mock.method(store,'finishBrew',async ()=>{})
+    await cup.startCup()
+    assert.equal(cup.data.phase,'prepare')
+    assert.equal(cup.data.retryLoad,true)
+    assert.equal(cup.data.rinseDone,true)
+    assert.equal(begin.mock.callCount(),0)
+    assert.equal(finish.mock.callCount(),0)
+    confirmed = false
+    await cup.startCup()
+    assert.equal(disarm.mock.callCount(),1)
+    assert.equal(begin.mock.callCount(),0)
+    assert.equal(start.mock.callCount(),0)
+    confirmed = true
+    await Promise.all([cup.startCup(),cup.startCup()])
+    assert.equal(cup.data.phase,'running',cup.data.error)
+    assert.equal(begin.mock.callCount(),1)
+    assert.equal(begin.mock.calls[0].arguments[0].order_id,'order')
+    assert.equal(begin.mock.calls[0].arguments[0].recipe_id,'approved')
+    assert.ok(load.mock.calls.every(call=>call.arguments[0] === payload))
+    assert.equal(start.mock.callCount(),1)
+    assert.equal(finish.mock.callCount(),0)
+  })
+}
+
+test('启动回执丢失保留待核对记录，无法从该杯重发',async t=>{
+  const cup = page(studio,{phase:'prepare',modeIndex:0,connected:true,orderId:'order'})
+  cup.recipe = {id:'approved',payload:{doseGrams:15}}
+  wx.showModal = ({success})=>success({confirm:true})
+  const begin = t.mock.method(store,'beginBrew',async ()=>({id:'cup'}))
+  const finish = t.mock.method(store,'finishBrew',async ()=>{})
+  t.mock.method(ble,'load',async ()=>{})
+  const start = t.mock.method(ble,'start',async ()=>{throw Error('启动回执丢失')})
+  await cup.startCup()
+  await cup.startCup()
+  assert.equal(begin.mock.callCount(),1)
+  assert.equal(start.mock.callCount(),1)
+  assert.equal(cup.data.result,'needs_review')
+  assert.equal(cup.data.retryLoad,false)
+  assert.equal(finish.mock.callCount(),1)
+  assert.equal(finish.mock.calls[0].arguments[0].consumption_g,null)
+})
+
+test('收到润纸程序结束时，装载下一杯须等到独立的空闲通知', async t=>{
+  const protocol = require('../miniprogram/lib/protocol')
+  const commands = []
+  const deviceId = machine.deviceId
+  let notify
+  const deliver = event=>notify({deviceId,serviceId:protocol.SERVICE,characteristicId:protocol.NOTIFY,value:event})
+  t.mock.method(protocol,'receiver',()=>value=>[value])
+  Object.assign(wx,{
+    openBluetoothAdapter:o=>o.success({}), createBLEConnection:o=>o.success({}),
+    closeBLEConnection:o=>o.success({}), getBLEMTU:o=>o.success({mtu:256}),
+    getBLEDeviceServices:o=>o.success({services:[{uuid:protocol.SERVICE}]}),
+    getBLEDeviceCharacteristics:o=>o.success({characteristics:[{uuid:protocol.WRITE},{uuid:protocol.NOTIFY,properties:{notify:true}}]}),
+    notifyBLECharacteristicValueChange:o=>o.success({}), onBLECharacteristicValueChange:f=>{notify=f},
+    onBLEConnectionStateChange:()=>{},offBLEConnectionStateChange:()=>{},offBLECharacteristicValueChange:()=>{},
+    writeBLECharacteristicValue:o=>{
+      const code = new DataView(o.value).getUint16(3,true)
+      commands.push(code)
+      if (code === 8100) {
+        deliver({kind:'info',waterOk:true})
+        deliver({kind:'state',state:'idle'})
+      }
+      if (code === 8004) deliver({kind:'state',state:'armed'})
+      if (code === 8002) {
+        deliver({kind:'state',state:'brewing'})
+        deliver({kind:'pour',stage:1})
+        deliver({kind:'sample',waterMl:0})
+        deliver({kind:'sample',waterMl:50})
+        deliver({kind:'program_end'})
+      }
+      o.success({})
+    },
+  })
+  try {
+    await ble.connect(deviceId)
+    await ble.rinse(50)
+    const afterRinse = commands.slice()
+    const pending = ble.load(protocol.rinsePayload(50),'grind_own')
+    await new Promise(resolve=>setImmediate(resolve))
+    assert.deepEqual(commands,afterRinse)
+    deliver({kind:'state',state:'idle'})
+    await pending
+    assert.deepEqual(commands.slice(afterRinse.length),[8102,8104,8004])
+    assert.equal(commands.filter(code=>code===8002).length,1)
+  } finally { await ble.disconnect() }
 })

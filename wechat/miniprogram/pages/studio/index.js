@@ -60,7 +60,7 @@ Page({
     beanId: null, beanTitle: '', orderId: null, modes, modeIndex: 0, doses, doseIndex: doses.indexOf(15),
     goal: '', note: '', targetSkeleton:'', useAI: false, draft: null, reasons: [], risks: [], evidence: [], evidenceOpen:false, savedRecipes: [], savedId: null,
     drippers, dripperIndex: 0, rinse: false, rinseMl: 50, devices: [], connected: false,
-    deviceName: '', status: '', machineBlocked: false, rinseDone: false, brewId: null, readings: emptyReadings, chartSamples: [],
+    deviceName: '', status: '', machineBlocked: false, rinseDone: false, retryLoad: false, brewId: null, readings: emptyReadings, chartSamples: [],
     result: '', reviewedDose: null, isOperator: false,
     gear: null,
   },
@@ -263,7 +263,9 @@ Page({
     return this.task('读取当杯记录', async () => {
       const brew = await store.brewDetail({id})
       if (this.closed) return
-      if (!['brewing', 'needs_review'].includes(brew.status)) {
+      const order = get(this.snapshot.orders,brew.order_id)
+      const failedOrder = brew.status === 'failed' && order?.status === 'failed' && same(order.brew_id,brew.id)
+      if (!failedOrder && !['brewing', 'needs_review'].includes(brew.status)) {
         await this.reload()
         throw Error('这杯的状态已更新。')
       }
@@ -273,10 +275,48 @@ Page({
       this.samples = obs.samples || []
       this.events = obs.events || []
       this.previousObs = obs
-      this.setData({ phase: 'result', result: 'needs_review', brewId: brew.id, reviewedDose:this.recipe?.payload?.doseGrams || null,
+      this.setData({ phase: 'result', result: failedOrder ? 'failed' : 'needs_review', failedOrder, resultGrams:brew.consumption_g ?? null, brewId: brew.id, reviewedDose:this.recipe?.payload?.doseGrams || null,
         beanTitle: get(this.snapshot.beans, brew.bean_id)?.name || '本杯记录',
         dripperIndex: Math.max(0, drippers.indexOf(obs.dripper)),
         status: obs.note || '请现场确认机器已停止，并核对本杯结果和实际用豆量。' })
+    })
+  },
+  async prepareFailedRetry() {
+    await this.task('读取原单配方', async () => {
+      if (!this.active || this.data.result !== 'failed' || !this.data.failedOrder || this.finishing) return
+      const state = await store.state()
+      const failed = this.active
+      const order = get(state.orders,failed.order_id)
+      if (order?.status !== 'failed' || !same(order.brew_id,failed.id)) throw Error('原单状态已变化，请重新打开冲煮记录。')
+      const recipe = get(state.recipes,failed.recipe_id)
+      if (!recipe?.payload || recipe.mode !== failed.mode) throw Error('找不到本杯对应的已审核配方。')
+      const bean = get(state.beans,failed.bean_id)
+      if (!bean || bean.remaining_grams < recipe.payload.doseGrams) throw Error('这袋豆的库存不足以按原配方再做一杯。')
+      const gear = mills.gearOf(recipe)
+      const modeIndex = gear ? 1 : modes.findIndex(m => m.id === recipe.mode)
+      if (modeIndex < 0) throw Error('原配方缺少对应的制作方式或磨豆机资料。')
+      if (this.closed) return
+      this.retryOf = failed.id
+      this.active = null
+      this.beginKey = null
+      this.previousObs = null
+      this.recipe = recipe
+      this.orderRevision = order.revision || 0
+      this.livePatch = {}
+      this.lastPaint = 0
+      this.setData({phase:'prepare',result:'',failedOrder:false,orderId:order.id,beanId:bean.id,beanTitle:bean.name,
+        draft:recipe,reviewedDose:recipe.payload.doseGrams,modeIndex,gear,gearName:gear ? mills.description(gear) : '',
+        plannedSetting:gear ? mills.planned(gear) : '',brewId:null,retryLoad:false,rinse:false,rinseDone:false,
+        chartSamples:[],status:'已沿用原配方。请准备这一杯的豆子、滤杯和接液杯。'})
+    })
+    if (this.data.phase === 'prepare') await this.autoConnect()
+  },
+  voidFailedOrder() {
+    return this.task('作废订单', async () => {
+      if (!this.active || this.data.result !== 'failed' || !this.data.failedOrder) return
+      if (!await confirm('作废这份订单？','订单将结束，已登记的失败记录和耗豆会保留。','确认作废') || this.closed) return
+      await store.voidFailedOrder({failed_brew_id:this.active.id})
+      if (!this.closed) this.setData({result:'voided',failedOrder:false,status:'订单已作废，失败记录已保留。'})
     })
   },
   chooseDose(e) { this.setData({ doseIndex: Number(e.detail.value) }); this.listRecipes() },
@@ -466,7 +506,7 @@ Page({
   startCup() {
     return this.task('准备本杯', async () => {
       const mode = modes[this.data.modeIndex].id
-      if (this.closed || this.active || !this.data.orderId) return
+      if (this.closed || this.data.phase !== 'prepare' || this.active || !this.data.orderId) return
       if (mode !== 'manual' && (this.data.machineBlocked || !this.data.connected || (this.data.rinse && !this.data.rinseDone))) throw Error('请先核对机器、连接状态和所选润纸步骤。')
       const gear = this.data.gear
       const recordMode = gear ? (gear.model ? 'external' : 'c40') : mode
@@ -476,25 +516,45 @@ Page({
       const prompt = mode === 'manual' ? '确认器具、豆子和水已就位，开始本杯手冲记录？' :
         [this.data.rinseDone ? '请确认润纸水已倒掉。' : '', mode === 'grind_own' ? '请放好已磨咖啡粉、滤杯和接液杯。' : '请放好豆子、滤杯、滤纸和接液杯。', '确认后将按审核配方启动。'].join('')
       const confirmation = gear ? this.data.gearName+' · 研磨度 '+this.data.plannedSetting+'。'+prompt : prompt
-      if (!await confirm('开始这杯咖啡？', confirmation, '确认开始') || this.closed) return
-      if (gear && (!this.data.connected || this.data.machineBlocked || this.attachedDeviceId !== brewer))
-        throw Error('机器连接已变化，请重新确认。')
-      this.active = await store.beginBrew({ request_id: this.beginKey || (this.beginKey = key()),
-        bean_id: this.data.beanId, mode:recordMode, order_id: this.data.orderId, expected_revision:this.orderRevision || 0, recipe_id: this.recipe.id,
-        ...(gear ? {...(gear.model ? {actual_setting:gear.setting} : {actual_clicks:gear.clicks}),brewer_id:brewer} : {}) })
-      if (this.closed) { await this.finish('needs_review', '页面离开，启动流程中断'); return }
+      const retry = mode !== 'manual' && this.data.retryLoad
+      const canProceed = () => !this.closed && !this.hidden && (mode === 'manual' ||
+        (this.data.connected && !this.data.machineBlocked && this.attachedDeviceId === brewer))
+      if (!retry && !await confirm('开始这杯咖啡？', confirmation, '确认开始')) return
+      if (!canProceed()) throw Error('请返回制作台，核对机器连接后再开始。')
+      let loaded = false
+      try {
+        if (mode !== 'manual') {
+          this.setData({status:'正在装载当杯配方'})
+          await ble.load(this.recipe.payload, mode)
+          loaded = true
+          if (!canProceed()) return
+          if (retry) {
+            if (!await confirm('配方已重新装载，开始冲煮？', confirmation, '确认开始') || !canProceed()) return
+          }
+        }
+        const begin = this.retryOf ? store.retryFailedBrew : store.beginBrew
+        this.active = await begin({ ...(this.retryOf ? {failed_brew_id:this.retryOf} : {}), request_id: this.beginKey || (this.beginKey = key()),
+          bean_id: this.data.beanId, mode:recordMode, order_id: this.data.orderId, expected_revision:this.orderRevision || 0, recipe_id: this.recipe.id,
+          ...(gear ? {...(gear.model ? {actual_setting:gear.setting} : {actual_clicks:gear.clicks}),brewer_id:brewer} : {}) })
+      } catch (err) {
+        if (mode !== 'manual' && !this.closed) this.setData({retryLoad:true,status:'本杯尚未启动。请核对机器面板，空闲后可在原单重试。'})
+        throw err
+      } finally {
+        if (loaded && !this.active && !this.closed && this.data.connected && this.attachedDeviceId === brewer) {
+          try { await ble.cancel() }
+          catch (_) { this.setData({machineBlocked:true,status:'请核对机器面板后重新连接。'}) }
+        }
+      }
       this.samples = []; this.events = []
-      this.setData({ phase: 'running', brewId: this.active.id, readings: emptyReadings, result: '',
-        status: mode === 'manual' ? '手冲进行中，完成后记录结果。' : '正在装载当杯配方' })
+      if (!canProceed()) { await this.finish('needs_review', '开杯登记期间页面或连接已变化，启动指令未发送。'); return }
+      this.setData({ phase: 'running', retryLoad:false, brewId: this.active.id, readings: emptyReadings, result: '',
+        status: mode === 'manual' ? '手冲进行中，完成后记录结果。' : '已装载，正在等待机器启动回执。' })
       this.keepBrewScreenOn(true)
       if (mode === 'manual') return
       try {
-        await ble.load(this.recipe.payload, mode)
-        if (this.closed || this.finishing || this.data.phase !== 'running') return
-        this.setData({ status: '已装载，正在等待机器启动回执。' })
         await ble.start()
       } catch (err) {
-        await this.finish('needs_review', errorText(err))
+        if (this.data.phase === 'running') await this.finish('needs_review', errorText(err))
       }
     })
   },
@@ -573,7 +633,7 @@ Page({
     try {
       await store.finishBrew(params)
       this.pendingFinish = null
-      if (!this.closed) this.setData({ result: params.status, resultGrams:params.consumption_g,
+      if (!this.closed) this.setData({ result: params.status, failedOrder:params.status === 'failed' && !!this.active.order_id, resultGrams:params.consumption_g,
         fromRecipe:params.observations.consumption_source === 'reviewed_recipe_dose', error: '' })
     } catch (err) {
       if (!this.closed) this.setData({ error: errorText(err) })

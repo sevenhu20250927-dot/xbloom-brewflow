@@ -54,7 +54,7 @@ Page({
   },
   reconcileCup() {
     const detail = this.data.detail
-    if (this.data.isOperator && detail?.canReconcile) {
+    if (this.data.isOperator && (detail?.canReconcile || detail?.failedOrder)) {
       wx.navigateTo({url:'/pages/studio/index?brew_id='+encodeURIComponent(detail.id),
         success:() => { this.returningFromReconcile = true }})
     }
@@ -83,7 +83,8 @@ Page({
       if (this.sequence !== seq) return
       const obs = detail.observations || {}
       const recipe = get(state.recipes, detail.recipe_id) || null
-      const personId = get(state.orders,detail.order_id)?.person_id || detail.person_id || state.viewer.person_id
+      const order = get(state.orders,detail.order_id)
+      const personId = order?.person_id || detail.person_id || state.viewer.person_id
       const people = state.people.filter(p => !p.archived || same(p.id,personId) || state.feedback.some(f => same(f.person_id,p.id) && same(f.brew_id,id)))
       const personIndex = Math.max(0,people.findIndex(p => same(p.id,personId)))
       const experiences = state.experiences.filter(x => same(x.brew_id, id))
@@ -92,6 +93,7 @@ Page({
         status:labels[detail.status] || detail.status, mode:modes[detail.mode] || detail.mode,
         tastingGrind:detail.tasting_grind || tastingGrind(detail,recipe),
         plannedGrind:gear ? mills.description(gear)+' · 计划 '+mills.planned(gear) : '',
+        failedOrder:detail.status === 'failed' && order?.status === 'failed' && same(order.brew_id,detail.id),
         canReconcile:['brewing','needs_review'].includes(detail.status),
         consumption:detail.consumption_g == null ? '未记录' : detail.consumption_g + ' g',
         note:obs.note || '', dripper:obs.dripper || '', completion:obs.machine_completion === 'program_ended' ?

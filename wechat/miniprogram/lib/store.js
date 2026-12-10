@@ -147,6 +147,9 @@ function queuedLocal(identity,action,data) {
 async function cloudCall(env, action, data) {
   async function send(name, params) {
     const response = await wx.cloud.callFunction({name:'coffee',config:{env},data:{action:name,data:params,record_view:'c40',external_grinders:true}})
+    if (response.result?.message === '未知操作' && ['retryFailedBrew','voidFailedOrder'].includes(name)) {
+      throw Error('共享工作室需要更新 coffee 云函数后才能处理失败订单。')
+    }
     if (!response.result || !response.result.ok) throw new Error(response.result && response.result.message || '云端未返回有效结果')
     return response.result.data
   }
@@ -219,7 +222,7 @@ function scheduleSync() {
   },500)
 }
 module.exports = {requestId,syncInventory,scheduleSync}
-for (const action of ['state','brewDetail','addGrinder','saveBean','importBean','createOrder','updateOrder','cancelOrder','saveRecipe','beginBrew','finishBrew','saveFeedback','savePreference','createProfile','removeProfile','saveExperience']) {
+for (const action of ['state','brewDetail','addGrinder','saveBean','importBean','createOrder','updateOrder','cancelOrder','saveRecipe','beginBrew','retryFailedBrew','voidFailedOrder','finishBrew','saveFeedback','savePreference','createProfile','removeProfile','saveExperience']) {
   module.exports[action] = async data => {
     const result = await call(action,data)
     if (['saveBean','importBean','finishBrew'].includes(action)) scheduleSync()

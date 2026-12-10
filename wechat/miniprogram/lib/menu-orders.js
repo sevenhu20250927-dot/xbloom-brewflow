@@ -4,7 +4,7 @@ const statusLabels = {ordered:'待制作', brewing:'制作中', completed:'已�
 function ordersFor(state, personId) {
   const names = new Map(state.beans.map(bean => [String(bean.id),bean.name]))
   return state.orders.filter(order => String(order.person_id) === String(personId)).map(order => ({
-    ...order, title:names.get(String(order.bean_id)) || '咖啡', statusLabel:statusLabels[order.status] || order.status,
+    ...order, title:names.get(String(order.bean_id)) || '咖啡', statusLabel:order.status === 'cancelled' && order.brew_id ? '已作废' : statusLabels[order.status] || order.status,
   }))
 }
 function menuSelection(state) {
