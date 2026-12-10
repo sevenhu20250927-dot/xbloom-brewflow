@@ -63,6 +63,7 @@ function rule(input) {
   const {payload,route,identity,enforceCup}=plan
   const {bean,dose,mode,goal,revision}=input
   const target=(revision?revision.note:goal).trim()
+  const finesObservation=!revision && (input.c40 || input.grinder) && /^细粉(?:较|偏|比较)?多[。！!]?$/.test(target)
   const adjusts={'更甜':['grind',-1],'更干净':['grind',1],'减少苦':['temperature',-1],'更浓':['water',-1],'更清爽':['water',1]}
   let draft=payload, adjustmentNotice=''
   if (plan.structureRequest) {
@@ -74,7 +75,7 @@ function rule(input) {
     }
   }
   if (!['','保持','保持当前','保持当前参数','1:14','1:15','1:16','1:17','冰冲','冰饮','陈豆方案','老豆方案'].includes(target) && !adjusts[target] &&
-      !plan.structureRequest && !plan.decision?.candidates.some(c=>c.source==='request')) {
+      !finesObservation && !plan.structureRequest && !plan.decision?.candidates.some(c=>c.source==='request')) {
     throw Error('本地规则支持保持、更甜、更干净、减少苦、更浓、更清爽或指定 1:14–1:17。自由描述可选 DeepSeek。')
   }
   const {resize,adjustOne,executableWater}=require('./plan-payload')
@@ -95,6 +96,7 @@ function rule(input) {
   }
   frames(draft)
   const message=[route.userMessage,adjustmentNotice,
+    finesObservation ? '已记下「'+target+'」。本杯沿用选定刻度 '+mills.planned(input.grinder || input.c40)+'，按基础方案注水。' : '',
     '过粉水 '+draft.recipe.grandWater+' ml，旁通 '+(draft.bypassMl||0)+' ml。'].filter(Boolean)
   return {title:bean.name+' · '+(target||'本杯配方'),mode,goal,payload:draft,
     ...(identity?{skeleton:identity}:{}),reason_code:route.reason_code,rationale:message,

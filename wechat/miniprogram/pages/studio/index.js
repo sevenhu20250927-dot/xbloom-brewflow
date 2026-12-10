@@ -287,7 +287,10 @@ Page({
     this.setData({note, targetSkeleton:requestedSkeleton(note) || ''})
   },
   toggleEvidence() { this.setData({evidenceOpen:!this.data.evidenceOpen}) },
-  toggleAI(e) { this.setData({ useAI: e.detail.value === 'ai' }) },
+  toggleAI(e) {
+    const useAI = e.detail.value === 'ai'
+    if (!this.data.busy && useAI !== this.data.useAI) this.setData({ useAI, error: '' })
+  },
   chooseDripper(e) { this.setData({ dripperIndex: Number(e.detail.value) }) },
   toggleRinse(e) { this.setData({ rinse: e.detail.value }) },
   editRinse(e) { this.setData({ rinseEdit: e.detail.value, error: '' }) },

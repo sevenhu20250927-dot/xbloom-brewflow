@@ -21,6 +21,38 @@ function queue(){
   return p
 }
 
+test('DF64 刻度 52 从本地切换 DeepSeek 后清掉旧提示，按本杯观察生成注水草稿',async t=>{
+  const p=queue()
+  const grinder={model:'custom',name:'Df64',grinder_id:'fictional-df64',setting:'52'}
+  p.setData({gear:grinder})
+  p.snapshot={...p.snapshot,people:[{id:1}],preferences:[],recipes:[]}
+  p.selectOrderId(fictional.id)
+  t.mock.method(store,'state',async()=>p.snapshot)
+  const personal=require('../miniprogram/lib/personal-deepseek')
+  t.mock.method(personal,'configured',()=>true)
+  t.mock.method(require('../miniprogram/lib/published-knowledge'),'forPlanning',async()=>({release:'v1.10.0',revision:3,content:'模拟冲煮经验'}))
+  const ai=t.mock.method(personal,'complete',async messages=>{
+    const prompt=messages[0].content
+    const out=JSON.parse(prompt.split('\n输出 JSON，字段示例：')[1])
+    assert.equal(out.goal,'细粉较多')
+    assert.match(prompt,/"setting":"52"/)
+    Object.assign(out.payload.recipe,{grinderSize:52,rpm:100})
+    return {content:JSON.stringify(out),model:'离线模拟'}
+  })
+  p.setGoal({detail:{value:'细粉较多，帮我调整注水'}})
+  await p.generate()
+  assert.match(p.data.error,/本地规则/)
+  assert.equal(ai.mock.callCount(),0)
+  p.toggleAI({detail:{value:'ai'}})
+  assert.equal(p.data.error,'')
+  p.setGoal({detail:{value:'细粉较多'}})
+  await p.generate()
+  assert.equal(ai.mock.callCount(),1)
+  assert.equal(p.data.phase,'review',p.data.error)
+  assert.equal(p.data.draft.source,'DeepSeek')
+  assert.deepEqual(p.data.gear,grinder)
+})
+
 test('同一审核页收起长引用，输入换骨架后直接出五段新草稿',async t=>{
   const p=queue()
   const contract=require('../miniprogram/lib/plan-contract')

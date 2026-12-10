@@ -224,6 +224,10 @@ function prepare(input,edition=baseline) {
   const examplePayload=JSON.parse(JSON.stringify(payload))
   delete examplePayload.bypassTempC
   delete examplePayload.recipe.grandWater
+  if (input.c40 || input.grinder) {
+    delete examplePayload.recipe.grinderSize
+    delete examplePayload.recipe.rpm
+  }
   const example={bean_id:bean.id,mode,goal,title:'本杯配方',rationale:[route.userMessage||'按本杯资料选型'],risks:['请核对后制作'],
     citations:[...requiredNumbers],payload:examplePayload}
   if (identity) example.skeleton=identity
@@ -244,8 +248,9 @@ function prepare(input,edition=baseline) {
     ...(applySelection?{decision:applySelection}:{}),sources:numbered})+
     '\n输出约束：只返回一个完整 JSON 对象。理由和风险用短句。citations 只用资料编号，包含 '+JSON.stringify(requiredNumbers)+
     ' 及实际使用的段落。曲线 duration_s 是手机采样时长，仅供查看。'+
-    (input.c40?'C40 的 clicks 是制作人手动选定的格数，axle 为 standard（标准轴）或 red_clix（红轴）。仅拟定 xBloom 注水程序，保留字段示例中的 grinderSize 与 rpm。':'')+
-    (input.grinder?'grinder.model 和 setting 是制作人选定的磨和刻度。按原刻度拟定注水，保留示例中的 grinderSize 与 rpm，不跨型号换算。':'')+
+    (input.c40?'c40.axle 和 clicks 是本杯选定的 C40 调节轴和格数。':'')+
+    (input.grinder?'grinder.model 和 setting 是本杯选定的磨和刻度。':'')+
+    (input.c40 || input.grinder?'仅按本杯刻度拟定注水程序，避免跨型号换算。省略 grinderSize 和 rpm，由程序填写。':'')+
     (recipe_prompt?'personal_recipe_prompt 是本人的长期口味偏好。在本次要求、反馈判读和机器参数允许的范围内参考。':'')+
     instruction+selectionRule+' 本杯过粉水 '+water+' ml，旁通 '+(payload.bypassMl||0)+
     ' ml，段水量合计须一致。仅填正整数 bypassMl 或省略，程序计算 grandWater 及旁通水温。'+
@@ -340,6 +345,10 @@ function validate(raw, ctx) {
     } else if (Number.isInteger(payload.bypassMl) && payload.bypassMl > 0) payload.bypassTempC = bypassTemperature
     else if ('bypassTempC' in payload && !('bypassMl' in payload)) throw Error('配方只给了旁通水温，缺少旁通水量，无法判断是否开启。')
     const recipe = payload.recipe
+    if ((q.c40 || q.grinder) && recipe && typeof recipe==='object' && !Array.isArray(recipe)) {
+      recipe.grinderSize=ctx.payload.recipe.grinderSize
+      recipe.rpm=ctx.payload.recipe.rpm
+    }
     if (recipe && Array.isArray(recipe.pours) && recipe.pours.every(p=>p && Number.isInteger(p.volume))) {
       const total = recipe.pours.reduce((sum,p)=>sum+p.volume,0)
       if (recipe.grandWater === undefined) recipe.grandWater = total
@@ -347,8 +356,6 @@ function validate(raw, ctx) {
     }
   }
   frames(payload)
-  if (q.c40 || q.grinder) check(payload.recipe.grinderSize===ctx.payload.recipe.grinderSize && payload.recipe.rpm===ctx.payload.recipe.rpm,
-    '研磨度由制作人设定，请保留注水程序中的机器研磨字段。')
   check(r.payload.doseGrams === q.dose_grams,'粉量与本杯要求不符')
   const refs = evidence(r.citations,ctx.catalog)
   const used = new Set(refs.map(s=>s.source))

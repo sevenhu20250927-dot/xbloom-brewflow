@@ -30,6 +30,45 @@ function draft(contract,input,edition=baseline) {
   const obj=JSON.parse(content.split('\n输出 JSON，字段示例：')[1])
   return {context,obj,content,check:raw=>contract.validate(JSON.stringify(raw||obj),context)}
 }
+test('自研磨由程序补齐机器研磨字段，同时校验真实注水参数',()=>{
+  const first=options({recipes:[],brews:[],feedback:[],goal:'细粉较多'})
+  for (const engine of [client,cloud]) {
+    for (const gear of [{grinder:{model:'custom',setting:'52'}},{grinder:{model:'df64_lsv3',setting:'52'}},{c40:{axle:'standard',clicks:24}}]) {
+      const x=draft(engine,{...first,mode:'grind_own',...gear})
+      const {grinderSize,rpm}=x.context.payload.recipe
+      for (const oldFields of [{grinderSize:52,rpm:100},{}]) {
+        const reply=structuredClone(x.obj)
+        delete reply.payload.recipe.grinderSize
+        delete reply.payload.recipe.rpm
+        Object.assign(reply.payload.recipe,oldFields)
+        reply.payload.recipe.pours[0].temperature=91
+        const result=x.check(reply)
+        assert.equal(result.payload.recipe.grinderSize,grinderSize)
+        assert.equal(result.payload.recipe.rpm,rpm)
+        assert.equal(result.payload.recipe.pours[0].temperature,91)
+      }
+      assert.equal(x.obj.payload.recipe.grinderSize,undefined)
+      assert.equal(x.obj.payload.recipe.rpm,undefined)
+      x.obj.payload.recipe.pours[0].temperature=105
+      assert.throws(()=>x.check(),/段水温/)
+    }
+    const full=draft(engine,first)
+    full.obj.payload.recipe.grinderSize=52
+    assert.equal(full.check().payload.recipe.grinderSize,52)
+    full.obj.payload.recipe.rpm=175
+    assert.throws(()=>full.check(),/转速/)
+  }
+})
+test('本地自研磨保留细粉观察和自选刻度，未知调参要求仍须明确',async()=>{
+  const input=options({mode:'grind_own',grinder:{model:'df64_lsv3',setting:'52'},recipes:[],brews:[],feedback:[]})
+  const local=goal=>plan({...input,goal,useAI:false,state:{...input,people:[{id:1}],preferences:[]}})
+  const base=await local('')
+  const result=await local('细粉较多')
+  assert.deepEqual(result.payload,base.payload)
+  assert.equal(result.goal,'细粉较多')
+  assert.match(result.rationale.join(''),/细粉较多/)
+  await assert.rejects(local('细粉较多，末段降温'),/DeepSeek/)
+})
 test('首杯按实际过粉水换算比例，修方、同豆和专用结构保留原旁通',async()=>{
   const pref={person_id:1,bypass_percent:10,target_ratio:15,recipe_prompt:'保留白茶香',preference_text:'旧笔记不发送'}
   const first=options({preference:pref,brews:[],recipes:[],feedback:[]})
