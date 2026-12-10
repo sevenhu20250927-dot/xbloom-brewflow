@@ -40,7 +40,7 @@
   </block>
   <view wx:elif="{{phase === 'pick' && orderId}}" class="panel">
     <view class="heading">本单制作设置</view>
-    <view wx:if="{{gear}}" class="line">{{gearName}} · 计划 {{plannedSetting}}</view>
+    <view wx:if="{{gear}}" class="line">{{gearName}} · 研磨度 {{plannedSetting}}</view>
     <view wx:else class="line">全 xBloom · 内置研磨与冲煮</view>
     <picker range="{{doses}}" value="{{doseIndex}}" bindchange="chooseDose" disabled="{{!!busy}}"><view class="field">粉量 · {{doses[doseIndex]}} g</view></picker>
     <view wx:if="{{savedRecipes.length}}" class="section">沿用已存配方</view>
@@ -65,7 +65,7 @@
     </view>
     <view class="line muted">过粉比 1:{{tune.ratio}} · 粉量和水量已锁定</view>
     <view class="tune-row">
-      <view wx:if="{{gear}}" class="tune-field"><text>{{gearName}}</text><text>计划 {{plannedSetting}}</text></view>
+      <view wx:if="{{gear}}" class="tune-field"><text>{{gearName}}</text><text>研磨度 {{plannedSetting}}</text></view>
       <picker wx:else range="{{grindSettings}}" value="{{draft.payload.recipe.grinderSize - 1}}" data-field="grind" bindchange="tuneRecipe" disabled="{{!!busy}}">
         <view class="tune-field"><text>{{modeIndex === 0 ? 'xBloom 研磨' : 'xBloom 参考研磨'}}</text><text>{{draft.payload.recipe.grinderSize}} 档 ﹀</text></view>
       </picker>
@@ -108,10 +108,7 @@
   <view wx:elif="{{phase === 'prepare'}}" class="panel">
     <view class="heading">准备这杯咖啡</view>
     <view>{{modes[modeIndex].text}} · {{draft.payload.doseGrams}} g</view>
-    <view wx:if="{{gear}}">
-      <view class="line">{{gearName}} · 计划 {{plannedSetting}}</view>
-      <label>实际研磨度<input type="{{gear.model ? 'text' : 'number'}}" maxlength="24" class="field" value="{{actualSetting}}" bindinput="setActualSetting" placeholder="磨粉后填写本次实际读数" disabled="{{!!busy}}"/></label>
-    </view>
+    <view wx:if="{{gear}}" class="line">{{gearName}} · 研磨度 {{plannedSetting}}</view>
     <picker range="{{drippers}}" value="{{dripperIndex}}" bindchange="chooseDripper" disabled="{{!!busy || rinseDone}}"><view class="field">{{drippers[dripperIndex]}} · 可更换</view></picker>
     <block wx:if="{{modeIndex !== 2}}">
       <view class="switch"><text>预热并润纸 · 92℃ / {{rinseMl}} ml</text><switch color="#49666b" checked="{{rinse}}" bindchange="toggleRinse" disabled="{{!!busy || rinseDone}}"/></view>
@@ -127,7 +124,7 @@
       <button wx:if="{{connected && machineBlocked}}" bindtap="reconnect" disabled="{{!!busy}}">已处理面板提示，重新连接</button>
       <button wx:if="{{connected && !machineBlocked && rinse && !rinseDone}}" class="main" disabled="{{!!busy}}" loading="{{!!busy}}" bindtap="runRinse">放水润纸</button>
     </block>
-    <button wx:if="{{modeIndex === 2 || (connected && !machineBlocked && (!rinse || rinseDone))}}" class="main" disabled="{{!!busy || (gear && !actualSetting)}}" loading="{{!!busy}}" bindtap="startCup">{{modeIndex === 2 ? '开始手冲记录' : rinseDone ? '已倒水并放回杯子，继续冲煮' : '按本配方开始冲煮'}}</button>
+    <button wx:if="{{modeIndex === 2 || (connected && !machineBlocked && (!rinse || rinseDone))}}" class="main" disabled="{{!!busy}}" loading="{{!!busy}}" bindtap="startCup">{{modeIndex === 2 ? '开始手冲记录' : rinseDone ? '已倒水并放回杯子，继续冲煮' : '按本配方开始冲煮'}}</button>
   </view>
 
   <view wx:elif="{{phase === 'running'}}" class="panel">
@@ -141,9 +138,8 @@
       <button class="quiet" bindtap="endObservation" disabled="{{!!busy}}">结束观察，转现场核对</button>
     </block>
     <block wx:else>
-      <input class="field" type="digit" value="{{consumed}}" bindinput="setConsumption" placeholder="实际耗豆 g"/>
-      <button class="main" data-status="completed" bindtap="reconcile" disabled="{{!!busy}}">已手冲完成</button>
-      <button data-status="failed" bindtap="reconcile" disabled="{{!!busy}}">记录制作失败</button>
+      <button class="main" data-status="completed" bindtap="reconcile" disabled="{{!!busy}}">已手冲完成{{reviewedDose ? ' · 耗豆 ' + reviewedDose + ' g' : ''}}</button>
+      <button data-status="other" bindtap="reconcile" disabled="{{!!busy}}">制作失败或更正用量</button>
     </block>
   </view>
 
@@ -164,9 +160,8 @@
     <view wx:if="{{status}}" class="notice">{{status}}</view>
     <button wx:if="{{!result && error}}" disabled="{{!!busy}}" bindtap="retrySave">重试保存本杯结果</button>
     <block wx:if="{{result === 'needs_review'}}">
-      <input class="field" type="digit" value="{{consumed}}" bindinput="setConsumption" placeholder="实际耗豆 g"/>
-      <button data-status="completed" bindtap="reconcile" disabled="{{!!busy}}">我已确认完成</button>
-      <button data-status="failed" bindtap="reconcile" disabled="{{!!busy}}">记录制作失败</button>
+      <button class="main" data-status="completed" bindtap="reconcile" disabled="{{!!busy}}">确认完成{{reviewedDose ? ' · 耗豆 ' + reviewedDose + ' g' : '并登记耗豆'}}</button>
+      <button data-status="other" bindtap="reconcile" disabled="{{!!busy}}">制作失败或更正用量</button>
     </block>
     <button wx:if="{{result}}" class="quiet" bindtap="viewRecord">查看本杯记录</button>
     <button wx:if="{{result}}" class="quiet" bindtap="another">返回制作台</button>

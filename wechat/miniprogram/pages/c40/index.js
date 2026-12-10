@@ -92,8 +92,7 @@ Page({
     try {
       if (model==='c40') {
         if (!['standard','red_clix'].includes(axle)) throw Error('请选择本杯使用的 C40 调节轴。')
-        if (!/^\d+$/.test(setting) || !Number.isSafeInteger(Number(setting)) || Number(setting)<1) throw Error('请填写从零点调开的正整数格数。')
-        Object.assign(gear,{axle,clicks:Number(setting)})
+        Object.assign(gear,{axle,clicks:mills.actual(gear,setting)})
       } else Object.assign(gear,mills.checkDialGear({model,setting}))
     } catch (err) { this.setData({error:err.message}); return }
     this.setData({busy:true,error:''})

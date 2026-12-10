@@ -65,6 +65,72 @@ function assertOriginalRows(before,after,changed={}) {
   }
 }
 
+for (const [label,action,status,grams,source] of [
+  ['完成沿用审核粉量','completed','completed',12,'reviewed_recipe_dose'],
+  ['失败未用豆','制作失败 · 未耗豆（0 g）','failed',0,'operator_report'],
+  ['失败用掉整杯','制作失败 · 已用 12 g','failed',12,'operator_report'],
+  ['失败用掉部分','制作失败 · 填实际用量','failed',4.5,'operator_report'],
+  ['失败未知用量','制作失败 · 用量未知','failed',null,'unknown'],
+  ['完成但更正用量','确认完成 · 填实际用量','completed',11.5,'operator_report'],
+]) {
+  test('重新打开待核对杯次：'+label,async t=>{
+    const read=await localLedger(t)
+    const reviewed=require('../miniprogram/lib/plan-contract').startingPayload({name:'虚构豆'},12,192)
+    await store.saveRecipe({...save,payload:reviewed})
+    await store.beginBrew(start)
+    await store.finishBrew({id:start.request_id,status:'needs_review',observations:{machine_completion:'unconfirmed'}})
+    const pg={...studio,data:structuredClone(studio.data),setData(p){Object.assign(this.data,p)}}
+    pg.snapshot=await store.state()
+    await pg.recoverBrew(start.request_id)
+    assert.equal(pg.data.reviewedDose,12)
+    const before=read()
+    const event={currentTarget:{dataset:{status:action==='completed' ? 'completed' : 'other'}}}
+    if (action!=='completed') {
+      wx.showActionSheet=async()=>{throw {errMsg:'showActionSheet:fail cancel'}}
+      await pg.reconcile(event)
+      assert.equal(pg.data.error,'')
+      assert.deepEqual(read(),before)
+      wx.showActionSheet=async({itemList})=>{
+        const tapIndex=itemList.indexOf(action)
+        assert.notEqual(tapIndex,-1)
+        return {tapIndex}
+      }
+    }
+    if (action.includes('填实际用量')) wx.showModal=async()=>({confirm:true,content:String(grams)})
+    await pg.reconcile(event)
+    assert.equal(pg.data.result,status,pg.data.error)
+    const row=await store.brewDetail({id:start.request_id})
+    assert.equal(row.consumption_g,grams)
+    assert.equal(row.observations.consumption_source,source)
+    assert.equal(row.observations.machine_completion,'unconfirmed')
+    await pg.reconcile(event)
+    assert.equal(read().beans.find(b=>b.id===beanId).remaining_grams,90-(grams ?? 0))
+  })
+}
+
+test('恢复时缺少旧配方，取消或填错用量都保留待核对杯次',async t=>{
+  const read=await localLedger(t)
+  await store.saveRecipe(save)
+  await store.beginBrew(start)
+  await store.finishBrew({id:start.request_id,status:'needs_review',consumption_g:null})
+  const pg={...studio,data:structuredClone(studio.data),setData(p){Object.assign(this.data,p)}}
+  pg.snapshot={...await store.state(),recipes:[]}
+  await pg.recoverBrew(start.request_id)
+  assert.equal(pg.data.reviewedDose,null)
+  const before=read()
+  const complete={currentTarget:{dataset:{status:'completed'}}}
+  for (const answer of [{confirm:false},{confirm:true,content:''},{confirm:true,content:'-2'}]) {
+    wx.showModal=async()=>answer
+    await pg.reconcile(complete)
+    assert.equal(pg.data.result,'needs_review')
+    assert.deepEqual(read(),before)
+  }
+  wx.showModal=async()=>({confirm:true,content:'10.5'})
+  await pg.reconcile(complete)
+  assert.equal(pg.data.result,'completed',pg.data.error)
+  assert.equal(read().beans.find(b=>b.id===beanId).remaining_grams,79.5)
+})
+
 test('混合旧账本从 C40 制作台预览、审核、取消确认、开始到结算，逐条核对原记录',async t=>{
   const read = await localLedger(t)
   const before = read()
@@ -95,10 +161,10 @@ test('混合旧账本从 C40 制作台预览、审核、取消确认、开始到
 
   let confirmed = false
   wx.showModal = opts=>{
-    assert.match(opts.content,/42 格，实际 43 格/)
+    assert.match(opts.content,/研磨度 42 格/)
     opts.success({confirm:confirmed})
   }
-  studioPage.setData({connected:true,actualSetting:'43'})
+  studioPage.setData({connected:true})
   studioPage.attachedDeviceId = 'mock-device'
   await studioPage.startCup()
   assert.equal(begin.mock.callCount(),0)
@@ -109,7 +175,7 @@ test('混合旧账本从 C40 制作台预览、审核、取消确认、开始到
   await studioPage.startCup()
   assert.equal(studioPage.data.phase,'running',studioPage.data.error)
   const brew = studioPage.active
-  assert.deepEqual([brew.mode,brew.order_id,brew.recipe_id,brew.actual_clicks,brew.brewer_id],['c40',orderId,reviewed.id,43,'mock-device'])
+  assert.deepEqual([brew.mode,brew.order_id,brew.recipe_id,brew.actual_clicks,brew.brewer_id],['c40',orderId,reviewed.id,gear.clicks,'mock-device'])
   assert.equal(begin.mock.callCount(),1)
   assert.equal(load.mock.callCount(),1)
   assert.deepEqual(load.mock.calls[0].arguments,[reviewed.payload,'grind_own'])
@@ -285,7 +351,7 @@ test('实际共享 coffee 云函数按客户端能力读取记录，旧来客和
   assert.equal((await call('brewDetail',{id:start.request_id},false)).ok,false)
 })
 
-for (const [model,name,setting,used] of [['zp6','ZP6','4.5','4.7'],['df64_lsv3','DF64 + LSV3','52','51.5'],['custom','我的 K6','1圈+15','1圈+13']]) {
+for (const [model,name,setting] of [['zp6','ZP6','4.5'],['df64_lsv3','DF64 + LSV3','52'],['custom','我的 K6','1圈+15']]) {
   test(name+' 从选磨、拟方到两人品饮，实际刻度归同一杯并与旧账隔离',async t=>{
     const read=await localLedger(t)
     const before=read()
@@ -332,11 +398,11 @@ for (const [model,name,setting,used] of [['zp6','ZP6','4.5','4.7'],['df64_lsv3',
     assert.equal(pg.data.phase,'prepare',pg.data.error)
     const recipe=pg.recipe
     assert.deepEqual(recipe.grinder,{model,grinder_id:grinderId,name,setting})
-    wx.showModal=opts=>{assert.ok(opts.content.includes(name+' 计划 '+setting+'，实际 '+used));opts.success({confirm:true})}
+    wx.showModal=opts=>{assert.ok(opts.content.includes(name+' · 研磨度 '+setting));opts.success({confirm:true})}
     const load=t.mock.method(ble,'load',async()=>{})
     t.mock.method(ble,'start',async()=>{})
     pg.attachedDeviceId='fake-brewer'
-    pg.setData({connected:true,actualSetting:used})
+    pg.setData({connected:true})
     await pg.startCup()
     assert.equal(pg.data.phase,'running',pg.data.error)
     assert.equal(load.mock.calls[0].arguments[1],'grind_own')
@@ -351,9 +417,9 @@ for (const [model,name,setting,used] of [['zp6','ZP6','4.5','4.7'],['df64_lsv3',
     assert.equal(after.externalRecords.feedback.length,2)
     assert.ok(after.externalRecords.feedback.every(row=>row.brew_id===id))
     const brew=await store.brewDetail({id})
-    assert.equal(brew.actual_setting,used)
+    assert.equal(brew.actual_setting,setting)
     assert.equal(brew.recipe_id,recipe.id)
-    assert.equal(require('../miniprogram/lib/local-store').tastingGrind(brew,recipe),name+' · 实际 '+used)
+    assert.equal(require('../miniprogram/lib/local-store').tastingGrind(brew,recipe),name+' · 实际 '+setting)
     const rows=await store.state()
     const earlier=require('../miniprogram/lib/plan-contract').planningHistory(beanId,1,rows)
     assert.ok(!earlier.brews.some(b=>b.id===id))

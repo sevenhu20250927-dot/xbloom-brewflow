@@ -36,6 +36,23 @@ function confirm(title, content, confirmText) {
   }))
 }
 
+async function otherCupResult(dose) {
+  const choices = [
+    {label:'制作失败 · 未耗豆（0 g）', status:'failed', grams:0},
+    ...(dose ? [{label:'制作失败 · 已用 '+dose+' g', status:'failed', grams:dose}] : []),
+    {label:'制作失败 · 填实际用量', status:'failed'},
+    {label:'制作失败 · 用量未知', status:'failed', grams:null},
+    {label:'确认完成 · 填实际用量', status:'completed'},
+  ]
+  try {
+    const result = await wx.showActionSheet({itemList:choices.map(item=>item.label)})
+    return choices[result.tapIndex]
+  } catch (err) {
+    if (/cancel/i.test(errorText(err))) return null
+    throw err
+  }
+}
+
 Page({
   data: {
     temperatures:tuning.temperatures, grindSettings:tuning.grindSettings,
@@ -44,8 +61,8 @@ Page({
     goal: '', note: '', targetSkeleton:'', useAI: false, draft: null, reasons: [], risks: [], evidence: [], evidenceOpen:false, savedRecipes: [], savedId: null,
     drippers, dripperIndex: 0, rinse: false, rinseMl: 50, devices: [], connected: false,
     deviceName: '', status: '', machineBlocked: false, rinseDone: false, brewId: null, readings: emptyReadings, chartSamples: [],
-    result: '', consumed: '', isOperator: false,
-    gear: null, actualSetting: '',
+    result: '', reviewedDose: null, isOperator: false,
+    gear: null,
   },
   onLoad(query) {
     this.query = query || {}
@@ -256,7 +273,7 @@ Page({
       this.samples = obs.samples || []
       this.events = obs.events || []
       this.previousObs = obs
-      this.setData({ phase: 'result', result: 'needs_review', brewId: brew.id, consumed: '',
+      this.setData({ phase: 'result', result: 'needs_review', brewId: brew.id, reviewedDose:this.recipe?.payload?.doseGrams || null,
         beanTitle: get(this.snapshot.beans, brew.bean_id)?.name || '本杯记录',
         dripperIndex: Math.max(0, drippers.indexOf(obs.dripper)),
         status: obs.note || '请现场确认机器已停止，并核对本杯结果和实际用豆量。' })
@@ -303,7 +320,6 @@ Page({
       this.setData({rinseMl:ml,rinseEdit:String(ml),status:'润纸默认量已保存为 '+ml+' ml。'})
     })
   },
-  setConsumption(e) { this.setData({ consumed: e.detail.value }) },
   generate() {
     return this.task('正在拟方', async () => {
       const state = await store.state()
@@ -365,7 +381,7 @@ Page({
             expected_order_revision:this.orderRevision} : {}),
           goal: this.data.goal, parent_id:this.baseRecipe?.id || null })
       this.saveKey = null
-      if (!this.closed) this.setData({ phase: 'prepare', status: '', error: '' })
+      if (!this.closed) this.setData({ phase: 'prepare', reviewedDose:this.recipe.payload.doseGrams, status: '', error: '' })
     })
     if (this.data.phase === 'prepare') await this.autoConnect()
   },
@@ -447,27 +463,25 @@ Page({
       } finally { this.rinsing = false }
     })
   },
-  setActualSetting(e) { this.setData({actualSetting:e.detail.value}) },
   startCup() {
     return this.task('准备本杯', async () => {
       const mode = modes[this.data.modeIndex].id
       if (this.closed || this.active || !this.data.orderId) return
       if (mode !== 'manual' && (this.data.machineBlocked || !this.data.connected || (this.data.rinse && !this.data.rinseDone))) throw Error('请先核对机器、连接状态和所选润纸步骤。')
       const gear = this.data.gear
-      const actual = gear ? mills.actual(gear,this.data.actualSetting) : null
       const recordMode = gear ? (gear.model ? 'external' : 'c40') : mode
       const brewer = this.attachedDeviceId
       if (gear && (!brewer || this.recipe?.mode !== recordMode))
         throw Error('请核对磨豆机、已审核配方和连接的机器。')
       const prompt = mode === 'manual' ? '确认器具、豆子和水已就位，开始本杯手冲记录？' :
         [this.data.rinseDone ? '请确认润纸水已倒掉。' : '', mode === 'grind_own' ? '请放好已磨咖啡粉、滤杯和接液杯。' : '请放好豆子、滤杯、滤纸和接液杯。', '确认后将按审核配方启动。'].join('')
-      const confirmation = gear ? this.data.gearName+' 计划 '+this.data.plannedSetting+'，实际 '+mills.actualLabel(gear,actual)+'。'+prompt : prompt
+      const confirmation = gear ? this.data.gearName+' · 研磨度 '+this.data.plannedSetting+'。'+prompt : prompt
       if (!await confirm('开始这杯咖啡？', confirmation, '确认开始') || this.closed) return
       if (gear && (!this.data.connected || this.data.machineBlocked || this.attachedDeviceId !== brewer))
         throw Error('机器连接已变化，请重新确认。')
       this.active = await store.beginBrew({ request_id: this.beginKey || (this.beginKey = key()),
         bean_id: this.data.beanId, mode:recordMode, order_id: this.data.orderId, expected_revision:this.orderRevision || 0, recipe_id: this.recipe.id,
-        ...(gear ? {...(gear.model ? {actual_setting:actual} : {actual_clicks:actual}),brewer_id:brewer} : {}) })
+        ...(gear ? {...(gear.model ? {actual_setting:gear.setting} : {actual_clicks:gear.clicks}),brewer_id:brewer} : {}) })
       if (this.closed) { await this.finish('needs_review', '页面离开，启动流程中断'); return }
       this.samples = []; this.events = []
       this.setData({ phase: 'running', brewId: this.active.id, readings: emptyReadings, result: '',
@@ -532,22 +546,23 @@ Page({
       this.finish(programEnded ? 'completed' : 'needs_review', message, programEnded).catch(() => {})
     }
   },
-  async finish(status, message, machineEnded = false, consumed = null) {
+  async finish(status, message, machineEnded = false, consumed) {
     if (this.finishing || !this.active) return
     this.finishing = true
     this.keepBrewScreenOn(false)
     const completion = machineEnded ? 'program_ended' : this.active.mode === 'manual' ? 'manual' : 'unconfirmed'
+    const fromRecipe = status === 'completed' && consumed === undefined
     const observations = { ...this.previousObs, dripper: drippers[this.data.dripperIndex],
-      consumption_source: machineEnded ? 'reviewed_recipe_dose' : consumed == null ? 'unknown' : 'operator_report',
+      consumption_source: fromRecipe ? 'reviewed_recipe_dose' : consumed == null ? 'unknown' : 'operator_report',
       machine_completion: this.previousObs?.machine_completion || completion,
       note: message, elapsed_s: this.samples.length ? this.samples[this.samples.length - 1].elapsedS : null,
       samples: this.samples.slice(), events: this.events.slice() }
     const snapshot = curveSnapshot(observations,this.recipe?.payload)
     if (snapshot) observations.curve_snapshot = snapshot
     const params = { id: this.active.id, status, observations,
-      consumption_g: machineEnded ? this.recipe.payload.doseGrams : consumed }
+      consumption_g: fromRecipe ? this.recipe.payload.doseGrams : consumed ?? null }
     this.pendingFinish = params
-    if (!this.closed) this.setData({ phase: 'result', status: message, result: '', consumed: '' })
+    if (!this.closed) this.setData({ phase: 'result', status: message, result: '' })
     try { await this.saveResult(params) }
     finally {
       this.finishing = false
@@ -569,13 +584,23 @@ Page({
     return this.task('保存冲煮记录', async () => { if (this.pendingFinish) await this.saveResult(this.pendingFinish) })
   },
   reconcile(e) {
-    const status = e.currentTarget.dataset.status
     return this.task('保存本杯结果', async () => {
-      const value = String(this.data.consumed).trim()
-      const amount = value ? Number(value) : null
-      if (amount != null && (!Number.isFinite(amount) || amount < 0)) throw Error('请填写有效的实际耗豆克数。')
-      if (status === 'completed' && amount == null) throw Error('请填写本杯实际使用的克数后确认完成。')
-      await this.finish(status, status === 'completed' ? '制作人确认完成' : '制作人确认制作失败', false, amount)
+      const dose = this.recipe?.payload?.doseGrams
+      if (e.currentTarget.dataset.status === 'completed' && dose > 0) {
+        await this.finish('completed','制作人确认完成')
+        return
+      }
+      const result = e.currentTarget.dataset.status === 'completed' ? {status:'completed'} : await otherCupResult(dose)
+      if (!result || this.closed) return
+      let grams = result.grams
+      if (grams === undefined) {
+        const answer = await wx.showModal({title:'本杯实际耗豆',editable:true,placeholderText:'填写克数，如 12.5',confirmText:'确认登记'})
+        if (!answer.confirm || this.closed) return
+        const value = String(answer.content ?? '').trim()
+        if (!/^(?:\d+\.?\d*|\.\d+)$/.test(value) || !Number.isFinite(Number(value))) throw Error('请填写有效的实际耗豆克数。')
+        grams = Number(value)
+      }
+      await this.finish(result.status, result.status === 'completed' ? '制作人确认完成' : '制作人确认制作失败', false, grams)
     })
   },
   endObservation() {

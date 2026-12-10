@@ -25,7 +25,7 @@
           <label class="choice"><radio color="#49666b" value="red_clix" checked="{{axle === 'red_clix'}}" disabled="{{busy}}"/>Red Clix 红轴</label>
         </radio-group>
       </block>
-      <view class="heading">计划研磨度</view>
+      <view class="heading">本杯研磨度</view>
       <input class="field" type="{{model === 'c40' ? 'number' : 'text'}}" maxlength="24" value="{{setting}}" placeholder="{{model === 'c40' ? '从零点调开的格数' : '填写你这台磨的刻度盘读数'}}" disabled="{{busy}}" bindinput="typeSetting"/>
     </view>
     <view wx:if="{{error}}" class="notice error">{{error}}</view>
