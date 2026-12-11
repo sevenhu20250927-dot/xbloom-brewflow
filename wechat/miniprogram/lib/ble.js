@@ -39,6 +39,8 @@ function assertLive(s) {
 }
 function emit(s,type,values) { s.onEvent({type,...values,at:Date.now()}) }
 function status(s,value,message,extra = {}) { emit(s,'status',{status:value,message,...extra}) }
+const lowWaterMessage = '水箱缺水，请补水。'
+const refilledMessage = '水位已恢复，正在等待机器回到空闲。'
 const reportLabels = {
   machine_awake: '机器已唤醒',
   coffee_starting: '机器已开始执行程序，等待注水',
@@ -86,7 +88,7 @@ function finish(s,reason,confirmed) {
   s.armed = false
   const state = confirmed ? (run.rinse ? 'rinse_done' : 'ended') : 'unconfirmed'
   const message = confirmed ? (run.rinse ? '已观察到放水及设备停止，请倒掉润纸水。' : '机器已结束本次程序，曲线已封存。')
-    : s.fault || '本次操作结果未确认，请查看机器；不会自动重试。'
+    : s.fault || s.waterBlock || '本次操作结果未确认，请查看机器；不会自动重试。'
   if (!s.closed) status(s,state,message,{reason,waterGain:run.waterGain})
   if (run.ondone) run.ondone()
 }
@@ -100,25 +102,43 @@ function closeSession(s,message) {
   emit(s,'disconnected',{message})
   if (session === s) session = null
 }
+function observeWater(s,e) {
+  if (e.state === 'no_water' || e.waterOk === false) {
+    s.lastLow = s.seq
+    s.armed = false
+    s.waterBlock = lowWaterMessage
+    status(s,'no_water',lowWaterMessage,{code:e.code,rawHex:e.rawHex})
+    if (s.ready && s.wait) s.wait.fail(Error(lowWaterMessage))
+    finish(s,'no_water',false)
+    return
+  }
+  if (!s.waterBlock) return
+  if (e.waterOk === true && s.waterBlock !== refilledMessage) {
+    s.waterBlock = refilledMessage
+    status(s,'water_refilled',refilledMessage,{code:e.code,rawHex:e.rawHex})
+  }
+  if (s.waterBlock === refilledMessage && s.state === 'idle' && s.lastIdle > s.lastLow) {
+    s.waterBlock = ''
+    status(s,'water_ready','水位已恢复，机器已空闲。',{code:e.code,rawHex:e.rawHex})
+  }
+}
 function observe(s,e) {
   s.seq++
   if (e.kind === 'unknown' && e.emptyReply && s.sentCodes.has(e.code)) return
   const now = Date.now()
   if (e.kind === 'state') {
     s.state = e.state
+    if (e.state === 'idle') s.lastIdle = s.seq
     emit(s,'state',{state:e.state,code:e.code})
   }
-  if (e.kind === 'info') s.info = e
-  if (e.kind === 'water_warning') {
-    emit(s,'diagnostic',{message:'机器回报水位提示，请核对面板',code:e.code,rawHex:e.rawHex})
-  }
-  const fault = e.state === 'no_water' ? '机器报缺水，请补水。' : e.state === 'no_beans' ? '机器报缺豆，请检查豆仓。' : null
-  if (fault) {
-    emit(s,'error',{message:fault,code:e.code})
+  observeWater(s,e)
+  if (e.state === 'no_beans') {
+    const fault = '机器报缺豆，请检查豆仓。'
+    emit(s,'error',{status:'no_beans',message:fault,code:e.code,rawHex:e.rawHex})
     s.armed = false
     s.fault = fault
     if (s.wait) s.wait.fail(Error(fault))
-    finish(s,e.state === 'no_beans' ? 'no_beans' : 'device_error',false)
+    finish(s,'no_beans',false)
   }
   // Keep transition evidence that can arrive before the OS write callback returns.
   if (e.kind !== 'sample' && e.kind !== 'unknown') {
@@ -170,20 +190,23 @@ function observe(s,e) {
   }
   if ('waterMl' in e) { s.water = e.waterMl; s.waterAt = now }
   if (e.kind === 'unknown') {
-    // An empty 40517 preceded no_beans in a capture; only the state identifies the fault.
-    emit(s,e.code === 40517 && e.emptyReply ? 'diagnostic' : 'status',
+    s.lastUnknown = {seq:s.seq,code:e.code}
+    emit(s,'diagnostic',
       {status:'unknown',message:'未解释的设备回复',code:e.code,rawHex:e.rawHex})
   }
 }
 
-function waitFor(s,since,match,ms = 10000) {
+function waitFor(s,since,match,expected,ms = 10000) {
   assertLive(s)
-  if (s.fault) throw Error(s.fault)
+  if (s.fault || (s.ready && s.waterBlock)) throw Error(s.fault || s.waterBlock)
   const seen = s.history.find(row => row.seq > since && match(row.e))
   if (seen) return Promise.resolve(seen.e)
   return new Promise((resolve,reject) => {
     const done = fn => v => { clearTimeout(timer); s.wait = null; fn(v) }
-    const timer = setTimeout(() => s.wait.fail(Error('未收到机器对应回执，请核对面板')),ms)
+    const timer = setTimeout(() => {
+      const detail = s.lastUnknown && s.lastUnknown.seq > since ? '（设备另有回包 '+s.lastUnknown.code+'）' : ''
+      s.wait.fail(Error('未收到'+expected+detail+'，请核对机器面板。'))
+    },ms)
     s.wait = {match,ok:done(resolve),fail:done(reject)}
   })
 }
@@ -193,7 +216,7 @@ function ensureSize(s,frames) {
 }
 async function send(s,value) {
   assertLive(s)
-  if (s.fault) throw Error(s.fault)
+  if (s.fault || (s.ready && s.waterBlock)) throw Error(s.fault || s.waterBlock)
   ensureSize(s,[value])
   try {
     s.sentCodes.add(new DataView(value).getUint16(3,true))
@@ -242,10 +265,11 @@ async function connect(deviceId,onEvent = () => {}) {
       const r = await call('getBLEMTU',{deviceId,writeType:'writeNoResponse'}).catch(() => ({}))
       if (Number.isInteger(r.mtu) && r.mtu >= 23) s.maxWrite = r.mtu - 3
     }
+    status(s,'handshaking','蓝牙已连接，正在等待机器握手。')
     await delay(2000)
     const since = s.seq
     await send(s,p.command(8100,[185,0,0,0,1,0,0,0]))
-    const info = await waitFor(s,since,e => e.kind === 'info',8000)
+    const info = await waitFor(s,since,e => e.kind === 'info','机器握手回复',8000)
     s.ready = true
     status(s,'connected','机器已回复握手',{firmware:info.firmware,waterOk:info.waterOk,maxWrite:s.maxWrite})
     return info
@@ -259,31 +283,34 @@ async function connect(deviceId,onEvent = () => {}) {
 async function exclusive(fn) {
   const s = session
   if (!s || !s.ready || s.busy || s.closed) throw Error('设备未就绪或正在处理另一项操作')
-  if (s.uncertain || s.fault) throw Error(s.fault || '机器状态未确认，请查看设备后重新连接')
+  if (s.uncertain || s.fault || s.waterBlock) throw Error(s.fault || s.waterBlock || '机器状态未确认，请查看设备后重新连接')
   s.busy = true
   try { return await fn(s) } finally { s.busy = false }
 }
 async function stage(s,payload,mode,rinse = false) {
+  const lowAtStart = s.lastLow
   const packets = p.frames(payload,mode)
   ensureSize(s,packets)
   if (s.armed || (s.run && !(s.run.ended && s.run.confirmed && s.run.rinse))) throw Error('本会话已有操作，请核对结果后重新连接')
   if (s.run?.rinse && s.state !== 'idle') {
     status(s,'waiting_idle','润纸已结束，正在等机器回到空闲。')
-    await waitFor(s,s.seq,e => e.state === 'idle')
-  } else if (!s.state || s.state === 'loading') await waitFor(s,s.seq,e => e.kind === 'state' && e.state !== 'loading')
-  if (s.state !== 'idle' || (s.info && s.info.waterOk === false)) throw Error(s.info && s.info.waterOk === false ? '机器水箱缺水，请检查后重新连接' : '机器尚未回到空闲，请查看面板')
+    await waitFor(s,s.seq,e => e.state === 'idle','机器空闲回报')
+  } else if (!s.state || s.state === 'loading') await waitFor(s,s.seq,e => e.kind === 'state' && e.state !== 'loading','机器当前状态')
+  if (s.state !== 'idle') throw Error('机器尚未回到空闲，请查看面板')
   let since
   try {
     for (const packet of packets) {
+      if (s.lastLow !== lowAtStart) throw Error('装载期间机器报缺水，请核对后重新连接。')
       since = s.seq
       await send(s,packet)
       await delay(400)
     }
-    await waitFor(s,since,e => e.state === 'armed')
+    await waitFor(s,since,e => e.state === 'armed','配方装载就绪回报')
+    if (s.lastLow !== lowAtStart) throw Error('装载期间机器报缺水，请核对后重新连接。')
     if (s.state !== 'armed') throw Error('机器已离开装载就绪状态')
   } catch (err) {
     s.uncertain = true
-    if (!s.closed) emit(s,'error',{message:'配方装载状态未确认，请查看面板后重新连接。'})
+    if (!s.closed && !s.fault) emit(s,'error',{message:'配方装载状态未确认，请查看面板后重新连接。'})
     throw err
   }
   s.armed = true
@@ -307,7 +334,7 @@ async function launch(s) {
   const since = s.seq
   try {
     await send(s,p.command(8002))
-    await waitFor(s,since,e => e.state === 'starting' || e.state === 'brewing')
+    await waitFor(s,since,e => e.state === 'starting' || e.state === 'brewing','机器启动回报')
   } catch (err) {
     s.uncertain = true
     finish(s,'start_unconfirmed',false)
@@ -333,7 +360,7 @@ const cancel = () => exclusive(async s => {
   const since = s.seq
   try {
     await send(s,p.command(0x9e47))
-    await waitFor(s,since,e => e.state === 'idle')
+    await waitFor(s,since,e => e.state === 'idle','机器空闲回报')
     finish(s,'cancelled',false)
     status(s,'cancelled','机器已回到空闲')
   } catch (err) { s.uncertain = true; throw err }

@@ -153,7 +153,10 @@ function decode(bytes) {
   if (code === 40506) return {...ev,kind:'grinding'}
   if (code === 40511 || code === 40519) return {...ev,kind:'stop_report'}
   if (code === 40512) return {...ev,kind:'program_end'}
-  if (code === 40522) return {...ev,kind:'water_warning'}
+  if (code === 40522 && data.length === 4) {
+    const level = view.getUint32(10,true)
+    if (level === 0 || level === 1) return {...ev,kind:'water_level',waterOk:level === 1}
+  }
   return {...ev,emptyReply:data.length === 0}
 }
 

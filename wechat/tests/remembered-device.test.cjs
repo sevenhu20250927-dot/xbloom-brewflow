@@ -255,3 +255,79 @@ test('收到润纸程序结束时，装载下一杯须等到独立的空闲通�
     assert.equal(commands.filter(code=>code===8002).length,1)
   } finally { await ble.disconnect() }
 })
+
+test('第二杯收到未知回包仍等待握手，超时后可在原单重连', async t => {
+  const protocol = require('../miniprogram/lib/protocol')
+  const commands = []
+  let notify, sendInfo = true, tankOk = true
+  const deliver = value => notify({deviceId:machine.deviceId,serviceId:protocol.SERVICE,characteristicId:protocol.NOTIFY,value})
+  const realReceiver = protocol.receiver
+  t.mock.method(protocol,'receiver',()=>value=>[value])
+  Object.assign(wx,{
+    openBluetoothAdapter:o=>o.success({}),createBLEConnection:o=>o.success({}),
+    closeBLEConnection:o=>o.success({}),getBLEMTU:o=>o.success({mtu:256}),getBLEDeviceServices:o=>o.success({services:[{uuid:protocol.SERVICE}]}),
+    getBLEDeviceCharacteristics:o=>o.success({characteristics:[{uuid:protocol.WRITE},{uuid:protocol.NOTIFY,properties:{notify:true}}]}),
+    notifyBLECharacteristicValueChange:o=>o.success({}),onBLECharacteristicValueChange:f=>{notify=f},
+    offBLECharacteristicValueChange(){},onBLEConnectionStateChange(){},offBLEConnectionStateChange(){},
+    writeBLECharacteristicValue:o=>{
+      commands.push(new DataView(o.value).getUint16(3,true))
+      deliver({kind:'unknown',code:49001,rawHex:'fixture'})
+      if (commands.at(-1) === 8100 && sendInfo) deliver({kind:'info',waterOk:tankOk})
+      if (commands.at(-1) === 8004) deliver({kind:'state',state:'armed'})
+      o.success({})
+    },
+  })
+  const first = page(studio,{phase:'prepare',devices:[machine]})
+  const second = page(studio,{phase:'prepare',orderId:'second',devices:[machine]})
+  try {
+    await first.connect(choose(machine))
+    assert.equal(first.data.connected,true)
+    await ble.disconnect()
+    sendInfo = false
+    await second.autoConnect()
+    assert.equal(second.data.connected,false)
+    assert.equal(second.data.busy,'')
+    assert.match(second.data.error,/握手回复.*49001/)
+    sendInfo = true
+    await second.connect(choose(machine))
+    deliver({kind:'unknown',code:49001,rawHex:'fixture'})
+    assert.equal(second.data.status,'已连接 '+machine.name)
+    assert.equal(second.data.machineBlocked,false)
+    await second.reconnect()
+    assert.equal(second.data.connected,true)
+    assert.equal(second.data.orderId,'second')
+    assert.deepEqual(commands,[8100,8100,8100,8100])
+    // Replay the four short notifications recorded during the November 5 refill.
+    const decode = realReceiver()
+    const replay = hex => deliver(decode(Buffer.from(hex,'hex'))[0])
+    deliver({kind:'state',state:'idle'})
+    replay('5802074a9e10000000c1000000006c67')
+    assert.equal(second.data.waterBlocked,true)
+    assert.match(second.data.waterNotice,/缺水/)
+    deliver({kind:'info',waterOk:false})
+    replay('580207571f10000000c10c000000a2b8')
+    deliver({kind:'unknown',code:49001,rawHex:'fixture'})
+    assert.match(second.data.waterNotice,/缺水/)
+    await assert.rejects(ble.load(protocol.rinsePayload(50),'grind_own'),/缺水/)
+    replay('5802074a9e10000000c101000000d77b')
+    assert.match(second.data.waterNotice,/水位已恢复.*等待/)
+    assert.equal(second.data.waterBlocked,true)
+    await assert.rejects(ble.load(protocol.rinsePayload(50),'grind_own'),/等待/)
+    replay('580207571f10000000c1010000002d33')
+    assert.equal(second.data.waterBlocked,false)
+    assert.equal(second.data.machineBlocked,false)
+    assert.match(second.data.waterNotice,/机器已空闲/)
+    assert.deepEqual(commands,[8100,8100,8100,8100])
+    await ble.load(protocol.rinsePayload(50),'grind_own')
+    assert.deepEqual(commands.slice(4),[8102,8104,8004])
+    tankOk = false
+    await second.reconnect()
+    assert.equal(second.data.connected,true)
+    assert.equal(second.data.waterBlocked,true)
+    replay('580207571f10000000c1010000002d33')
+    assert.equal(second.data.waterBlocked,true)
+    replay('5802074a9e10000000c101000000d77b')
+    assert.equal(second.data.waterBlocked,false)
+    assert.equal(commands.includes(8002),false)
+  } finally { await ble.disconnect() }
+})

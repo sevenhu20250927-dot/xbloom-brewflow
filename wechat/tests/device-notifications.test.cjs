@@ -38,5 +38,5 @@ test('unexpected lengths, marker and lookalike water codes stay diagnostic', () 
     assert.equal(event.rawHex, hex)
   }
   assert.equal(receive(Buffer.from('580207571f0d000000c10fa6a1','hex'))[0].state, 'no_beans')
-  assert.equal(receive(Buffer.from('5802074a9e10000000c1000000006c67','hex'))[0].kind, 'water_warning')
+  assert.equal(receive(Buffer.from('5802074a9e10000000c1000000006c67','hex'))[0].waterOk, false)
 })

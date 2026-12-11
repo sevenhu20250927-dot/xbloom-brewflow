@@ -60,7 +60,7 @@ Page({
     beanId: null, beanTitle: '', orderId: null, modes, modeIndex: 0, doses, doseIndex: doses.indexOf(15),
     goal: '', note: '', targetSkeleton:'', useAI: false, draft: null, reasons: [], risks: [], evidence: [], evidenceOpen:false, savedRecipes: [], savedId: null,
     drippers:dripperList(), dripperIndex: 0, rinse: false, rinseMl: 50, devices: [], connected: false,
-    deviceName: '', status: '', machineBlocked: false, rinseDone: false, retryLoad: false, brewId: null, readings: emptyReadings, chartSamples: [],
+    deviceName: '', status: '', waterNotice:'', waterBlocked:false, machineBlocked: false, rinseDone: false, retryLoad: false, brewId: null, readings: emptyReadings, chartSamples: [],
     result: '', reviewedDose: null, isOperator: false,
     gear: null,
   },
@@ -443,13 +443,14 @@ Page({
   async attachDevice(device,remember) {
     this.connecting = true
     this.deviceError = ''
+    this.setData({waterNotice:'',waterBlocked:false})
     try {
-      const info = await ble.connect(device.deviceId,event => this.onBle(event))
+      await ble.connect(device.deviceId,event => this.onBle(event))
       if (this.closed || this.hidden) { await ble.disconnect(); return }
       this.attached = true
       this.attachedDeviceId = device.deviceId
-      this.setData({connected:true,machineBlocked:!!this.deviceError || info.waterOk === false,deviceName:device.name,devices:[],
-        status:this.deviceError || (info.waterOk === false ? '机器报告缺水，请先补水。' : '已连接 '+device.name)})
+      this.setData({connected:true,machineBlocked:!!this.deviceError,deviceName:device.name,devices:[],
+        status:this.deviceError || '已连接 '+device.name})
       if (remember) {
         try { ble.rememberDevice(device) }
         catch (_) { this.setData({error:'本次已连接，但手机未能保存机器，下次需重新选择。'}) }
@@ -475,7 +476,11 @@ Page({
           await this.attachDevice(match,false)
         }
       } catch (err) {
-        if (!this.closed) this.setData({status:'自动连接未成功，可扫描并手动选择机器。'})
+        if (!this.closed) {
+          if (this.data.waterBlocked) {
+            this.setData({devices:[device],status:'补水后可点「连接」重新核对水位。'})
+          } else this.setData({status:'自动连接未成功，可扫描并手动选择机器。'})
+        }
         throw err
       }
     })
@@ -491,7 +496,7 @@ Page({
   },
   runRinse() {
     return this.task('正在润纸', async () => {
-      if (!this.data.connected || this.data.machineBlocked || this.closed || this.rinsing || this.data.rinseDone) return
+      if (!this.data.connected || this.data.machineBlocked || this.data.waterBlocked || this.closed || this.rinsing || this.data.rinseDone) return
       if (this.data.rinseEdit !== String(this.data.rinseMl)) throw Error('请先保存更改的润纸水量。')
       if (!await confirm('开始润纸？', '请放好空滤杯、滤纸和接水杯，滤纸内先不要放粉。机器将放出 92℃ 热水。', '开始放水') || this.closed) return
       this.rinsing = true
@@ -510,7 +515,7 @@ Page({
     return this.task('准备本杯', async () => {
       const mode = modes[this.data.modeIndex].id
       if (this.closed || this.data.phase !== 'prepare' || this.active || !this.data.orderId) return
-      if (mode !== 'manual' && (this.data.machineBlocked || !this.data.connected || (this.data.rinse && !this.data.rinseDone))) throw Error('请先核对机器、连接状态和所选润纸步骤。')
+      if (mode !== 'manual' && (this.data.machineBlocked || this.data.waterBlocked || !this.data.connected || (this.data.rinse && !this.data.rinseDone))) throw Error('请先核对机器、连接状态和所选润纸步骤。')
       const gear = this.data.gear
       const recordMode = gear ? (gear.model ? 'external' : 'c40') : mode
       const brewer = this.attachedDeviceId
@@ -521,7 +526,7 @@ Page({
       const confirmation = gear ? this.data.gearName+' · 研磨度 '+this.data.plannedSetting+'。'+prompt : prompt
       const retry = mode !== 'manual' && this.data.retryLoad
       const canProceed = () => !this.closed && !this.hidden && (mode === 'manual' ||
-        (this.data.connected && !this.data.machineBlocked && this.attachedDeviceId === brewer))
+        (this.data.connected && !this.data.machineBlocked && !this.data.waterBlocked && this.attachedDeviceId === brewer))
       if (!retry && !await confirm('开始这杯咖啡？', confirmation, '确认开始')) return
       if (!canProceed()) throw Error('请返回制作台，核对机器连接后再开始。')
       let loaded = false
@@ -568,11 +573,16 @@ Page({
       this.attachedDeviceId = null
       this.setData({ connected: false })
     }
+    const waterEvent = ['no_water','water_refilled','water_ready'].includes(event.status)
+    if (waterEvent) {
+      const clearError = this.data.waterNotice && this.data.error === this.data.waterNotice
+      this.setData({waterNotice:event.message,waterBlocked:event.status !== 'water_ready',...(clearError ? {error:''} : {})})
+    }
     if (event.type === 'error') {
       this.deviceError = event.message
       this.setData({ machineBlocked: true })
     }
-    if (event.type !== 'diagnostic' && event.message && this.data.phase !== 'result') this.setData({ status: event.message })
+    if (!waterEvent && event.type !== 'diagnostic' && event.message && this.data.phase !== 'result') this.setData({ status: event.message })
     if (!this.active || this.finishing || this.data.phase !== 'running') return
     if (event.type === 'sample') {
       const t = event.elapsedS
