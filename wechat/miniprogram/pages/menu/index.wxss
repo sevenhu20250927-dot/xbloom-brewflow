@@ -36,3 +36,35 @@ textarea.search {height:140rpx;border-radius:24rpx}
 .menu .waiting {box-shadow:inset 0 0 0 2rpx var(--canvas)}
 .waiting-state {display:inline-block;padding:2rpx 14rpx;background:var(--accent);border-radius:24rpx;color:var(--surface);font-size:25rpx;font-weight:700}
 .pref-label {display:block;margin:22rpx 0 8rpx}
+
+/* 今日推荐：未点击时只是一道虚线占位，点击后才展开成豆卡 */
+.lucky-slot {display:block;box-sizing:border-box;width:100%;margin:6rpx 0 4rpx;padding:36rpx 20rpx;border:2rpx dashed var(--muted);border-radius:var(--radius);background:transparent;color:var(--accent);font-size:29rpx;letter-spacing:2rpx;line-height:1.5;text-align:center}
+.lucky-slot::after,.lucky-again::after {border:none}
+.lucky-slot[disabled] {opacity:.6}
+.lucky-card {transition:opacity .18s ease}
+.lucky-card.flipping {opacity:.2}
+.lucky-tag {font-size:24rpx;color:var(--accent);letter-spacing:2rpx;margin-bottom:6rpx}
+.lucky-again {display:table;width:auto;margin:14rpx 0 0 auto;padding:8rpx 0;background:transparent;color:var(--muted);font-size:25rpx;line-height:1.5}
+
+/* 赏味期胶囊：四档配色全部取自现有色板，不新增颜色 */
+.badges {display:flex;flex-wrap:wrap;gap:10rpx;margin:14rpx 0 2rpx}
+.badge {display:inline-flex;align-items:center;padding:6rpx 18rpx;border-radius:30rpx;font-size:23rpx;line-height:1.6}
+.badge .dot {display:inline-block;width:10rpx;height:10rpx;margin-right:10rpx;border-radius:50%;background:currentColor}
+.badge.fresh {background:var(--mist);color:var(--accent)}
+.badge.soon {background:var(--wheat);color:var(--blue-ink)}
+.badge.over {background:var(--rose);color:var(--berry)}
+/* 豆龄未知：形状与其余三档完全一致，只用最弱的一档底色 + 淡边框表示信息不全 */
+.badge.unknown {background:var(--paper);color:var(--muted);box-shadow:inset 0 0 0 1rpx var(--rule)}
+
+/* 余量条：总克数未知时保留空轨道占位，不填进度，避免假装知道比例 */
+.stock {display:flex;align-items:center;gap:16rpx;margin-top:16rpx}
+.stock-track {flex:1;min-width:0;height:8rpx;border-radius:8rpx;background:var(--rule);overflow:hidden}
+.stock-fill {height:100%;border-radius:8rpx;background:var(--accent)}
+.stock-label {flex-shrink:0;font-size:23rpx;color:var(--muted);white-space:nowrap}
+.stock-note {margin-top:6rpx;font-size:22rpx;color:var(--muted)}
+
+/* 豆龄排序切换 */
+.sort-row {display:flex;align-items:center;justify-content:space-between;gap:12rpx;margin:30rpx 0 4rpx}
+.sort-caption {font-size:32rpx;font-weight:600;line-height:1.35}
+.sort-caption.quiet {font-size:24rpx;font-weight:400;color:var(--muted)}
+.sort {flex-shrink:0;white-space:nowrap}

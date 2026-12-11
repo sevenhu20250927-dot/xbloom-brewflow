@@ -1,3 +1,23 @@
+<template name="bean">
+  <view class="bean-copy">
+    <view wx:if="{{item.roaster}}" class="roaster">{{item.roaster}}</view>
+    <view class="head">{{item.title}}</view>
+    <view wx:if="{{item.origin}}" class="meta">{{item.origin}}</view>
+    <view wx:if="{{item.flavor}}" class="flavor">{{item.flavor}}</view>
+    <view wx:if="{{showAge}}" class="meta">{{item.age != null ? '豆龄 '+item.age+' 天' : '豆龄未知'}}<text wx:if="{{item.roastDate}}"> · 烘焙日 {{item.roastDate}}</text></view>
+    <view wx:if="{{item.story}}" class="story">{{item.story}}</view>
+    <view wx:if="{{item.reason}}" class="reason">{{item.reason}}</view>
+    <view wx:if="{{item.shelf}}" class="badges"><text class="badge {{item.shelf.tone}}"><text class="dot"/>{{item.shelf.label}}</text></view>
+    <view class="stock">
+      <view class="stock-track"><view wx:if="{{item.stock.known}}" class="stock-fill" style="width:{{item.stock.percent}}%"/></view>
+      <text class="stock-label">{{item.stock.label}}</text>
+    </view>
+    <view wx:if="{{!item.stock.known}}" class="stock-note">总克数未填 · 只显示剩余量</view>
+  </view>
+  <button class="main" data-id="{{item.id}}" disabled="{{!!busy || !item.canOrder || !!item.existing}}" bindtap="order">
+    {{item.existing ? '已点单 · '+item.statusLabel : item.canOrder ? '就喝这款' : '余量不足 8 g'}}
+  </button>
+</template>
 <view class="menu">
   <view wx:if="{{!preferencesOnly}}" class="cover">
     <view class="cover-photo art-window art-order" aria-hidden="true">
@@ -63,6 +83,14 @@
     </view>
     <block wx:if="{{scope!=='orders'}}">
       <input wx:if="{{scope!=='daily' || !cards.length}}" class="search" value="{{query}}" bindinput="search" placeholder="搜索全库存 · 豆名、烘焙商、风味" />
+      <view wx:if="{{scope==='daily' && !query}}" class="lucky">
+        <button wx:if="{{!lucky}}" class="lucky-slot" bindtap="drawLucky" disabled="{{!!busy}}">✦ {{luckyNote || '随机挑一支试试'}}</button>
+        <view wx:else class="card bean featured lucky-card {{luckyFlip?'flipping':''}}">
+          <view class="lucky-tag">✦ 今日推荐</view>
+          <template is="bean" data="{{item:lucky,showAge:false,busy}}"/>
+          <button class="lucky-again" bindtap="drawLucky" disabled="{{!!busy}}">换一个 ↻</button>
+        </view>
+      </view>
       <view wx:if="{{scope==='all'}}">
         <view class="filters">
           <picker wx:for="{{filters}}" wx:key="key" range="{{item.options}}" value="{{item.index}}" data-key="{{item.key}}" bindchange="chooseFilter">
@@ -82,19 +110,13 @@
           <button class="small" bindtap="aiMenu" disabled="{{!!busy}}" loading="{{busy==='根据口味选豆'}}">{{hasAI ? '重新推荐' : '用 DeepSeek 推荐'}}</button>
         </view>
       </view>
+      <view wx:if="{{scope==='daily' || scope==='all'}}" class="sort-row">
+        <text class="sort-caption {{scope==='all'?'quiet':''}}">{{scope==='daily' ? '今天也可以喝' : '按豆龄排序'}}</text>
+        <button class="small sort" bindtap="toggleSort" disabled="{{!!busy}}">豆龄 {{sortText}} ⇄</button>
+      </view>
       <block wx:for="{{cards}}" wx:key="id">
-      <view wx:if="{{scope==='daily' && index===1}}" class="divider">今天也可以喝</view>
-      <view class="card bean {{scope==='daily' && index===0?'featured':''}}">
-        <view class="bean-copy">
-        <view wx:if="{{item.roaster}}" class="roaster">{{item.roaster}}</view><view class="head">{{item.title}}</view>
-        <view wx:if="{{item.origin}}" class="meta">{{item.origin}}</view><view wx:if="{{item.flavor}}" class="flavor">{{item.flavor}}</view>
-        <view wx:if="{{scope==='all'}}" class="meta">{{item.age != null ? '豆龄 '+item.age+' 天' : '豆龄未知'}}<text wx:if="{{item.roastDate}}"> · 烘焙日 {{item.roastDate}}</text></view>
-        <view wx:if="{{item.story}}" class="story">{{item.story}}</view>
-        <view wx:if="{{item.reason}}" class="reason">{{item.reason}}</view>
-        </view>
-        <button class="main" data-id="{{item.id}}" disabled="{{!!busy || !item.canOrder || !!item.existing}}" bindtap="order">
-          {{item.existing ? '已点单 · '+item.statusLabel : item.canOrder ? '就喝这款' : '余量不足 8 g'}}
-        </button>
+      <view class="card bean">
+        <template is="bean" data="{{item,showAge:scope==='all',busy}}"/>
       </view>
       </block>
       <view wx:if="{{!cards.length && (scope!=='taste' || hasAI)}}" class="meta empty">{{query || (scope==='all' && filtered) ? '没有找到匹配的豆子。' : '暂时没有可选豆子。'}}</view>

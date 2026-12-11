@@ -3,7 +3,7 @@
 const words = require('./selection-data')
 const {choices} = require('./cup-feedback')
 const skeletons = ['①','②','③','④','⑤','⑥','⑦']
-const defectOrder = ['sour','thin','bitter','astringent']
+const defectOrder = ['sour','thin','bitter','astringent','muddy']
 const validSource = new Set(['measured','estimated','missing'])
 const flow = (n) => Math.round(n * 100) / 100
 
@@ -125,7 +125,8 @@ const single = {
   sour:{sharp:['grind',-1],nosweet:['temperature',2],green:['temperature',2]},
   thin:{all:['grind',-1],tail:['distribution',5],empty:['temperature',2]},
   bitter:{burnt:['temperature',-2],rising:['grind',2],late:['tail_flow',-0.1]},
-  astringent:{tight:['agitation',0],dry:['grind',2],gritty:['rpm',-10]}
+  astringent:{tight:['agitation',0],dry:['grind',2],gritty:['rpm',-10]},
+  muddy:{murky:['grind',2],off:['temperature',-1],stale:['grind',2]}
 }
 const pairs = {
   'sour+thin':['grind',-1], 'bitter+astringent':['grind',2],
@@ -136,14 +137,14 @@ const grindFirst = ['thin+astringent','sour+astringent']
 function route(key) {
   if (!key || grindFirst.includes(key)) return null
   if (['sour','thin','sour+thin'].includes(key)) return '③'
-  if (['bitter','astringent','bitter+astringent','sour+bitter','thin+bitter'].includes(key)) return '②'
+  if (['bitter','astringent','muddy','bitter+astringent','sour+bitter','thin+bitter'].includes(key)) return '②'
   return null
 }
 function summary(cups) {
   const eligible = cups.filter(c=>c.brew.status === 'completed' && ['good','ok','bad'].includes(c.feedback?.verdict) && !snapshot(c)?.flags?.length)
   if (eligible.length < 3) return null
   const verdicts = {good:0,ok:0,bad:0}
-  const defects = {sour:0,thin:0,bitter:0,astringent:0}
+  const defects = {sour:0,thin:0,bitter:0,astringent:0,muddy:0}
   const positives = {sweet:0,clean:0,body:0,finish:0}
   for (const c of eligible) {
     verdicts[c.feedback.verdict]++
@@ -224,7 +225,7 @@ function feedbackDecision({cups = [],bean,mode,person_id,targetRatio,bypassMl = 
   const direction = f.verdict === 'ok' ? f.direction : null
   if (direction === 'less' || direction === 'more') {
     const expected = ['sour','thin','sour+thin'].includes(key) ? 'more' :
-      ['bitter','astringent','bitter+astringent','thin+bitter'].includes(key) ? 'less' : null
+      ['bitter','astringent','muddy','bitter+astringent','thin+bitter'].includes(key) ? 'less' : null
     if (expected && direction !== expected) {
       return done('keep','review_direction_'+key,{userMessage:'本杯反馈和你选择的「'+(direction === 'more' ? '多萃' : '少萃')+'一点」指向不同；先保留原方，请在审核时决定优先调整哪一项。'})
     }
