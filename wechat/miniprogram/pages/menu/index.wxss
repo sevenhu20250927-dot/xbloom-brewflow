@@ -1,70 +1,43 @@
-.menu {box-sizing:border-box;max-width:850px;margin:0 auto;padding:22rpx 30rpx 64rpx;color:var(--ink)}
-.mast,.nav,.actions,.links,.results,.queue-header,.profile-links {display:flex;align-items:center}
-.mast {flex-wrap:wrap;justify-content:space-between;gap:10rpx 14rpx}
-.makers,.meta,.results {font-size:24rpx;color:var(--muted)}
-.makers {flex-basis:100%;line-height:1.55}
-.who {font-size:29rpx;font-weight:600}
-.profile-links,.actions,.links {flex-wrap:wrap;gap:10rpx}
-.profile-links {margin:12rpx 0 20rpx}
-.nav {gap:4rpx;margin:16rpx 0 24rpx;padding:6rpx;background:var(--linen);border-radius:60rpx}
-.nav button {flex:1;min-width:0;width:auto;margin:0;padding:14rpx 0;color:var(--ink);font-size:26rpx;background:transparent}
-.nav button.on {background:var(--wheat);color:var(--blue-ink);font-weight:700}
-.small {display:inline-block;box-sizing:border-box;width:auto;margin:0;padding:9rpx 18rpx;border-radius:50rpx;background:var(--wheat);color:var(--blue-ink);font:25rpx/1.5 var(--sans)}
-.bean-copy {min-width:0;overflow-wrap:anywhere}
-.head,.divider {font-weight:600;line-height:1.35}
-.head {font-size:37rpx;margin:4rpx 0 10rpx}
-.featured .head {font-size:42rpx}
-.roaster {font-size:24rpx;color:var(--muted)}
-.flavor {font-size:29rpx;margin:8rpx 0;color:var(--accent)}
-.story,.reason {font-size:27rpx;margin-top:12rpx}
-.bean button.main {display:table;width:auto;max-width:100%;margin:20rpx 0 0 auto;padding:13rpx 24rpx;font-size:26rpx;background:var(--wheat);color:var(--blue-ink)}
-.bean button.main[disabled] {background:var(--paper);color:var(--muted);opacity:1}
-.divider {font-size:32rpx;margin:32rpx 0 12rpx}
+@import "../../components/bean-catalog/index.wxss";
+.mast,.nav,.actions,.queue-header,.profile-links {display:flex;align-items:center}
+.mast {flex-wrap:wrap;justify-content:space-between;gap:5px 7px}
+.meta {font-size:24rpx;color:var(--muted)}
+
+.who {font-size:14px;font-weight:400}
+.profile-links,.actions {flex-wrap:wrap;gap:5px}
+.nav {gap:2px;margin:6px 0;padding:3px;background:var(--linen);border-radius:32px}
+.nav button {flex:1;min-width:0;width:auto;margin:0;padding:4px 0;color:var(--ink);font-size:13px;background:transparent}
+.nav button.on {background:var(--wheat);color:var(--blue-ink);font-weight:400}
+.head {font-weight:600;line-height:1.35;font-size:37rpx;margin:4rpx 0 10rpx}
+.story {font-size:27rpx;margin-top:12rpx}
 .search {width:100%;box-sizing:border-box;background:var(--surface);border:1rpx solid var(--rule);border-radius:38rpx;padding:14rpx 24rpx;height:82rpx;margin:14rpx 0;font-family:var(--sans)}
 textarea.search {height:140rpx;border-radius:24rpx}
-.actions,.links {margin-top:16rpx}
+.actions {margin-top:16rpx}
 .banner,.empty {padding:18rpx 22rpx;margin:12rpx 0;background:var(--linen);border-radius:22rpx}
 .banner.error {background:var(--rose)}
+.filter-actions {flex-wrap:nowrap}
+.filter-actions .catalog-count {flex:none;margin-right:auto;white-space:nowrap}
+.filter-actions button {flex:none}
+.roaster-picker {min-width:0;max-width:34%}
+.roaster-picker .roaster-choice {display:flex;align-items:center;gap:5px}
+.roaster-choice text {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .filters {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10rpx}
+.filters .age-filter {grid-column:1/-1}
 .filter {padding:14rpx 20rpx;background:var(--surface);border-radius:24rpx;border:1rpx solid var(--rule)}
 .filter text {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .filter text:first-child {color:var(--muted);font-size:23rpx}
 .filter.chosen {background:var(--wheat);border-color:var(--muted)}
 .filter.chosen text:first-child {color:var(--blue-ink)}
-.results,.queue-header {justify-content:space-between;margin:16rpx 0;gap:12rpx}
+.queue-header {justify-content:space-between;margin:16rpx 0;gap:12rpx}
 .queue-header,.waiting .head {font-weight:700}
 .menu .waiting {box-shadow:inset 0 0 0 2rpx var(--canvas)}
 .waiting-state {display:inline-block;padding:2rpx 14rpx;background:var(--accent);border-radius:24rpx;color:var(--surface);font-size:25rpx;font-weight:700}
 .pref-label {display:block;margin:22rpx 0 8rpx}
 
-/* 今日推荐：未点击时只是一道虚线占位，点击后才展开成豆卡 */
-.lucky-slot {display:block;box-sizing:border-box;width:100%;margin:6rpx 0 4rpx;padding:36rpx 20rpx;border:2rpx dashed var(--muted);border-radius:var(--radius);background:transparent;color:var(--accent);font-size:29rpx;letter-spacing:2rpx;line-height:1.5;text-align:center}
-.lucky-slot::after,.lucky-again::after {border:none}
-.lucky-slot[disabled] {opacity:.6}
-.lucky-card {transition:opacity .18s ease}
-.lucky-card.flipping {opacity:.2}
-.lucky-tag {font-size:24rpx;color:var(--accent);letter-spacing:2rpx;margin-bottom:6rpx}
-.lucky-again {display:table;width:auto;margin:14rpx 0 0 auto;padding:8rpx 0;background:transparent;color:var(--muted);font-size:25rpx;line-height:1.5}
-
-/* 赏味期胶囊：四档配色全部取自现有色板，不新增颜色 */
-.badges {display:flex;flex-wrap:wrap;gap:10rpx;margin:14rpx 0 2rpx}
-.badge {display:inline-flex;align-items:center;padding:6rpx 18rpx;border-radius:30rpx;font-size:23rpx;line-height:1.6}
-.badge .dot {display:inline-block;width:10rpx;height:10rpx;margin-right:10rpx;border-radius:50%;background:currentColor}
-.badge.fresh {background:var(--mist);color:var(--accent)}
-.badge.soon {background:var(--wheat);color:var(--blue-ink)}
-.badge.over {background:var(--rose);color:var(--berry)}
-/* 豆龄未知：形状与其余三档完全一致，只用最弱的一档底色 + 淡边框表示信息不全 */
-.badge.unknown {background:var(--paper);color:var(--muted);box-shadow:inset 0 0 0 1rpx var(--rule)}
-
-/* 余量条：总克数未知时保留空轨道占位，不填进度，避免假装知道比例 */
-.stock {display:flex;align-items:center;gap:16rpx;margin-top:16rpx}
-.stock-track {flex:1;min-width:0;height:8rpx;border-radius:8rpx;background:var(--rule);overflow:hidden}
-.stock-fill {height:100%;border-radius:8rpx;background:var(--accent)}
-.stock-label {flex-shrink:0;font-size:23rpx;color:var(--muted);white-space:nowrap}
-.stock-note {margin-top:6rpx;font-size:22rpx;color:var(--muted)}
-
-/* 豆龄排序切换 */
-.sort-row {display:flex;align-items:center;justify-content:space-between;gap:12rpx;margin:30rpx 0 4rpx}
-.sort-caption {font-size:32rpx;font-weight:600;line-height:1.35}
-.sort-caption.quiet {font-size:24rpx;font-weight:400;color:var(--muted)}
-.sort {flex-shrink:0;white-space:nowrap}
+.filters {margin-top:16rpx}
+.mast picker {min-width:0}
+.links .small {background:transparent;border:0}
+@media (min-width:600px) {
+  .who {font-size:15px}
+  .nav button {font-size:14px}
+}

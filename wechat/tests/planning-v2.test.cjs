@@ -30,6 +30,108 @@ function draft(contract,input,edition=baseline) {
   const obj=JSON.parse(content.split('\n输出 JSON，字段示例：')[1])
   return {context,obj,content,check:raw=>contract.validate(JSON.stringify(raw||obj),context)}
 }
+const zp6 = {model:'zp6',setting:'5.2'}
+const millRule = {name:'ZP6',note:'水洗用五段'}
+const own = options({mode:'grind_own',grinder:zp6,equipment_notes:{grinder:millRule}})
+test('ZP6 水洗用五段，手机与共享拟方按命中规则生成和校验实际注水',()=>{
+  const simulated={release:'v1.10.0',revision:3,content:'虚构经验资料，仅供离线验证'}
+  for (const engine of [client,cloud]) for (const edition of [baseline,simulated]) {
+    for (const card of [bean,{...bean,process:'Washed',ag_color:null},{...bean,ag_estimated:false}]) {
+      const run=draft(engine,{...own,bean:card},edition)
+      assert.equal(run.context.request.target_skeleton,'③')
+      assert.match(run.content,/equipment_notes 与经验库同级/)
+      const result=run.check()
+      assert.equal(result.skeleton,'③')
+      assert.equal(result.payload.recipe.pours.length,5)
+      assert.equal(result.payload.recipe.grandWater,255)
+      assert.equal(result.payload.bypassMl,10)
+      assert.equal(result.payload.bypassTempC,92)
+      assert.ok(result.evidence.some(r=>r.source==='equipment:grinder' && r.excerpt===millRule.note))
+      const citations=run.obj.citations.filter(i=>run.context.catalog[i].source!=='equipment:grinder')
+      assert.throws(()=>run.check({...run.obj,citations}),/缺少引用/)
+      const four=client.startingPayload(card,15,255)
+      for (const skeleton of ['①','③']) {
+        assert.throws(()=>run.check({...run.obj,skeleton,payload:four,rationale:['已按 ZP6 采用五段']}),/骨架③.*4段/)
+      }
+      const hot=structuredClone(run.obj)
+      hot.payload.recipe.pours[0].temperature=101
+      assert.throws(()=>run.check(hot),/水温/)
+    }
+  }
+})
+
+test('器材指令按处理法生效，手动覆盖优先，修方不跳回默认，冲突给出提示',()=>{
+  const fromNote=(note,process='水洗')=>draft(client,{...own,bean:{...bean,process},equipment_notes:{grinder:{...millRule,note}}})
+  for (const note of ['水洗豆，使用骨架3','水洗用五段，日晒用四段','日晒用四段。水洗豆默认使用5段','ZP6 水洗用五段','如果是水洗，走五段']) {
+    assert.equal(fromNote(note).check().payload.recipe.pours.length,5,note)
+  }
+  for (const note of ['水洗不用五段','水洗用五段吗？','如果太淡，请用五段','如果太淡，水洗用五段','日晒，使用五段','细粉较多']) {
+    assert.equal(fromNote(note).context.request.target_skeleton,undefined,note)
+  }
+  assert.equal(fromNote(millRule.note,'日晒').context.request.target_skeleton,undefined)
+  assert.equal(fromNote('水洗用五段，日晒用四段','日晒').context.request.target_skeleton,'①')
+  assert.equal(fromNote('蜜处理用骨架3','蜜处理').context.request.target_skeleton,'③')
+  assert.throws(()=>fromNote('水洗用五段，骨架1'),/器材规则指定了不同骨架/)
+  const conflict={...own,equipment_notes:{grinder:millRule,dripper:{name:'V60',note:'水洗用四段'}}}
+  assert.throws(()=>draft(client,conflict),/器材规则指定了不同骨架/)
+  const manual=draft(client,{...conflict,goal:'这杯用四段'}).check()
+  assert.equal(manual.skeleton,'①')
+  const five=draft(client,own).check()
+  const four=draft(client,{...own,revision:{current_payload:five.payload,skeleton:'③',note:'改成四段'}}).check()
+  assert.equal(four.payload.recipe.pours.length,4)
+  const keep=draft(client,{...own,revision:{current_payload:four.payload,skeleton:'①',note:'保持'}}).check()
+  assert.deepEqual(keep.payload,four.payload)
+  const ice=draft(client,{...own,goal:'冰饮'}).check()
+  assert.equal(ice.skeleton,'⑥')
+  assert.match(ice.rationale.join(''),/未采用/)
+  const history=draft(client,options({equipment_notes:{dripper:{name:'V60',note:'水洗用五段'}}})).check()
+  assert.deepEqual(history.payload,machine)
+  assert.equal(history.skeleton,'①')
+  assert.match(history.rationale.join(''),/沿用同豆反馈方案/)
+})
+
+test('实际选择的磨和滤杯独立生效，同名、停用、未选器材不串用，模拟个人 DeepSeek 与本地一致',async t=>{
+  const personal=require('../miniprogram/lib/personal-deepseek')
+  t.mock.method(personal,'configured',()=>true)
+  t.mock.method(require('../miniprogram/lib/published-knowledge'),'forPlanning',async()=>baseline)
+  t.mock.method(personal,'complete',async messages=>({content:messages[0].content.split('\n输出 JSON，字段示例：')[1],model:'离线模拟'}))
+  const state={people:[{id:1}],preferences:[],grinders:[
+    {id:'a',name:'ZP6',recipe_prompt:'水洗用五段'},{id:'b',name:'ZP6'},
+    {id:'c',name:'ZP6',recipe_prompt:'水洗用五段',archived:true}],
+    drippers:[{id:'v60',name:'V60',recipe_prompt:'水洗用五段'}]}
+  for (const useAI of [false,true]) {
+    const make=(grinder_id,dripperId='flat',goal='')=>plan({state,bean,mode:'grind_own',goal,dose:15,person_id:1,
+      grinder:{...zp6,grinder_id},dripperId,useAI})
+    const withMill=await make('a')
+    assert.equal(withMill.payload.recipe.pours.length,5)
+    assert.ok(withMill.evidence.some(r=>r.source==='equipment:grinder'))
+    assert.equal((await make('a','flat','本杯用四段')).payload.recipe.pours.length,4)
+    for (const id of ['b','c']) assert.equal((await make(id)).payload.recipe.pours.length,4)
+    const withFilter=await make('b','v60')
+    assert.equal(withFilter.payload.recipe.pours.length,5)
+    assert.ok(withFilter.evidence.some(r=>r.source==='equipment:dripper'))
+    const xb=await plan({state,bean,mode:'xbloom',goal:'',dose:15,person_id:1,useAI})
+    assert.equal(xb.payload.recipe.pours.length,4)
+  }
+})
+
+test('共享拟方的旧服务即使返回成功，手机仍拦截与 ZP6 规则不符的四段程序',async t=>{
+  const before={wx:global.wx,app:global.getApp}
+  t.after(()=>{global.wx=before.wx; global.getApp=before.app})
+  t.mock.method(require('../miniprogram/lib/personal-deepseek'),'configured',()=>false)
+  global.getApp=()=>({globalData:{cloudEnv:'offline'}})
+  const calls=[]
+  global.wx={cloud:{callFunction:async ({data})=>{
+    calls.push(data)
+    return {result:{ok:true,data:{status:'succeeded',result:{skeleton:'③',payload:machine}}}}
+  }}}
+  const state={people:[{id:1}],preferences:[],grinders:[{id:'a',name:'ZP6',recipe_prompt:millRule.note}]}
+  await assert.rejects(plan({state,bean,mode:'grind_own',goal:'',dose:15,person_id:1,useAI:true,
+    grinder:{...zp6,grinder_id:'a'}}),/骨架 ③.*4 段注水/)
+  assert.equal(calls.length,1)
+  assert.deepEqual(calls[0].input.equipment_notes.grinder,millRule)
+})
+
 test('自研磨由程序补齐机器研磨字段，同时校验真实注水参数',()=>{
   const first=options({recipes:[],brews:[],feedback:[],goal:'细粉较多'})
   for (const engine of [client,cloud]) {

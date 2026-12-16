@@ -1,50 +1,20 @@
-<template name="bean">
-  <view class="bean-copy">
-    <view wx:if="{{item.roaster}}" class="roaster">{{item.roaster}}</view>
-    <view class="head">{{item.title}}</view>
-    <view wx:if="{{item.origin}}" class="meta">{{item.origin}}</view>
-    <view wx:if="{{item.flavor}}" class="flavor">{{item.flavor}}</view>
-    <view wx:if="{{showAge}}" class="meta">{{item.age != null ? '豆龄 '+item.age+' 天' : '豆龄未知'}}<text wx:if="{{item.roastDate}}"> · 烘焙日 {{item.roastDate}}</text></view>
-    <view wx:if="{{item.story}}" class="story">{{item.story}}</view>
-    <view wx:if="{{item.reason}}" class="reason">{{item.reason}}</view>
-    <view wx:if="{{item.shelf}}" class="badges"><text class="badge {{item.shelf.tone}}"><text class="dot"/>{{item.shelf.label}}</text></view>
-    <view class="stock">
-      <view class="stock-track"><view wx:if="{{item.stock.known}}" class="stock-fill" style="width:{{item.stock.percent}}%"/></view>
-      <text class="stock-label">{{item.stock.label}}</text>
-    </view>
-    <view wx:if="{{!item.stock.known}}" class="stock-note">总克数未填 · 只显示剩余量</view>
-  </view>
-  <button class="main" data-id="{{item.id}}" disabled="{{!!busy || !item.canOrder || !!item.existing}}" bindtap="order">
-    {{item.existing ? '已点单 · '+item.statusLabel : item.canOrder ? '就喝这款' : '余量不足 8 g'}}
-  </button>
-</template>
-<view class="menu">
-  <view wx:if="{{!preferencesOnly}}" class="cover">
-    <view class="cover-photo art-window art-order" aria-hidden="true">
-      <image class="art-image" src="/art/order.jpg" mode="widthFix"/>
-    </view>
-    <view class="cover-caption">
-      <view class="wordmark">xbloomBrew</view>
-      <view class="byline">作者 Seven 和尹壹壹</view>
-      <view class="cover-title">今日豆单</view>
-      <text class="cover-date">{{day}}</text>
-    </view>
-  </view>
+<import src="../../components/bean-catalog/index.wxml"/>
+<view class="catalog menu">
+  <template wx:if="{{!preferencesOnly}}" is="catalogHeader" data="{{title:'今日豆单',art:'/art/order.jpg',summary:summary}}"/>
   <view class="mast">
-    <view wx:if="{{!preferencesOnly}}" class="makers">v{{version}}</view>
     <picker wx:if="{{isOperator && people.length}}" range="{{people}}" range-key="name" value="{{personIndex}}" bindchange="choosePerson" disabled="{{!!busy || editingPreference}}">
       <view class="who">{{preferencesOnly ? '品饮人 · ' + personName : '给 ' + personName + ' 点单'}} ›</view>
     </picker>
     <view wx:elif="{{personName}}" class="who">{{personName}}{{preferencesOnly ? ' 的口味偏好' : ' 的豆单'}}</view>
+    <view class="profile-links" wx:if="{{!loading && !editingPreference}}">
+      <button wx:if="{{people.length}}" class="small" bindtap="editProfile" disabled="{{!!busy}}">编辑口味</button>
+      <button wx:if="{{isOperator}}" class="small" bindtap="editProfile" data-mode="add" disabled="{{!!busy}}">新增用户</button>
+    </view>
   </view>
   <view wx:if="{{preferencesOnly && personName && !editingPreference}}" class="card">
     <view class="head">{{ratioConfirmed ? '偏好过粉比' : '默认过粉比'}} 1:{{targetRatio}}</view>
     <view class="meta">{{bypassPercent ? '旁通占总注水量 '+bypassPercent+'%' : bypassMl ? '固定旁通 '+bypassMl+' ml' : '普通豆关闭旁通'}}</view>
     <view wx:if="{{recipePrompt}}" class="story">{{recipePrompt}}</view>
-  </view>
-  <view class="profile-links" wx:if="{{!loading && !editingPreference}}">
-    <button wx:if="{{people.length}}" class="small" bindtap="editProfile" disabled="{{!!busy}}">编辑用户与口味</button>
-    <button wx:if="{{isOperator}}" class="small" bindtap="editProfile" data-mode="add" disabled="{{!!busy}}">新增用户</button>
   </view>
   <view class="card" wx:if="{{editingPreference}}">
     <label>昵称<input class="search" value="{{editName}}" maxlength="40" bindinput="typeName"/></label>
@@ -76,31 +46,36 @@
   <view wx:elif="{{!people.length && !editingPreference && isOperator}}" class="meta">{{preferencesOnly ? '请先新增品饮人。' : '新增用户后即可点单。'}}</view>
   <block wx:elif="{{!preferencesOnly && people.length && !editingPreference}}">
     <view class="nav">
-      <button data-scope="daily" class="{{scope==='daily'?'on':''}}" bindtap="chooseScope">今日推荐</button>
       <button data-scope="all" class="{{scope==='all'?'on':''}}" bindtap="chooseScope">全部豆子</button>
       <button data-scope="taste" class="{{scope==='taste'?'on':''}}" bindtap="chooseScope">口味推荐</button>
       <button data-scope="orders" class="{{scope==='orders'?'on':''}}" bindtap="chooseScope">我的点单</button>
     </view>
     <block wx:if="{{scope!=='orders'}}">
-      <input wx:if="{{scope!=='daily' || !cards.length}}" class="search" value="{{query}}" bindinput="search" placeholder="搜索全库存 · 豆名、烘焙商、风味" />
-      <view wx:if="{{scope==='daily' && !query}}" class="lucky">
-        <button wx:if="{{!lucky}}" class="lucky-slot" bindtap="drawLucky" disabled="{{!!busy}}">✦ {{luckyNote || '随机挑一支试试'}}</button>
-        <view wx:else class="card bean featured lucky-card {{luckyFlip?'flipping':''}}">
-          <view class="lucky-tag">✦ 今日推荐</view>
-          <template is="bean" data="{{item:lucky,showAge:false,busy}}"/>
-          <button class="lucky-again" bindtap="drawLucky" disabled="{{!!busy}}">换一个 ↻</button>
-        </view>
-      </view>
       <view wx:if="{{scope==='all'}}">
-        <view class="filters">
-          <picker wx:for="{{filters}}" wx:key="key" range="{{item.options}}" value="{{item.index}}" data-key="{{item.key}}" bindchange="chooseFilter">
-            <view class="filter {{item.index?'chosen':''}}"><text>{{item.label}}</text><text>{{item.options[item.index]}} ▾</text></view>
-          </picker>
-          <picker range="{{ageOptions}}" range-key="label" value="{{ageIndex}}" bindchange="chooseAge">
+        <template is="catalogFilters" data="{{query:query,processOptions:processOptions,processKey:processKey,listMode:listMode,collapseMethods:listMode && !filtersOpen && processKey==='all'}}"/>
+        <view class="catalog-row filter-actions">
+          <text class="catalog-count">{{cards.length}} 款豆子</text>
+          <block wx:for="{{filters}}" wx:key="key">
+            <picker wx:if="{{item.key==='roaster'}}" class="roaster-picker" range="{{item.options}}" value="{{item.index}}" data-key="{{item.key}}" bindchange="chooseFilter" aria-label="筛选烘焙商，当前{{item.options[item.index]}}">
+              <view class="small roaster-choice {{item.index?'active':''}}">
+                <text>{{item.index ? item.options[item.index] : item.label}}</text>▾
+              </view>
+            </picker>
+          </block>
+          <button class="small" bindtap="toggleSort" disabled="{{!!busy}}">豆龄 {{sortText}}</button>
+          <button class="small" bindtap="toggleFilters">{{filtersOpen?'收起':'筛选'}}</button>
+          <button wx:if="{{filtered && !query}}" class="small" bindtap="clearFilters">重置</button>
+        </view>
+        <view wx:if="{{filtersOpen}}" class="filters">
+          <block wx:for="{{filters}}" wx:key="key">
+            <picker wx:if="{{item.key!=='roaster'}}" range="{{item.options}}" value="{{item.index}}" data-key="{{item.key}}" bindchange="chooseFilter">
+              <view class="filter {{item.index?'chosen':''}}"><text>{{item.label}}</text><text>{{item.options[item.index]}} ▾</text></view>
+            </picker>
+          </block>
+          <picker class="age-filter" range="{{ageOptions}}" range-key="label" value="{{ageIndex}}" bindchange="chooseAge">
             <view class="filter {{ageIndex?'chosen':''}}"><text>豆龄</text><text>{{ageOptions[ageIndex].label}} ▾</text></view>
           </picker>
         </view>
-        <view class="results"><text>{{cards.length}} 款豆子</text><button wx:if="{{filtered || query}}" class="small" bindtap="clearFilters">清除筛选和搜索</button></view>
       </view>
       <view wx:if="{{scope==='taste'}}" class="card">
         <view class="head">{{personName}} 的口味</view>
@@ -108,17 +83,19 @@
         <view class="actions">
           <button class="small" bindtap="editProfile" disabled="{{!!busy}}">编辑口味</button>
           <button class="small" bindtap="aiMenu" disabled="{{!!busy}}" loading="{{busy==='根据口味选豆'}}">{{hasAI ? '重新推荐' : '用 DeepSeek 推荐'}}</button>
+          <template is="catalogLayout" data="{{listMode:listMode}}"/>
         </view>
       </view>
-      <view wx:if="{{scope==='daily' || scope==='all'}}" class="sort-row">
-        <text class="sort-caption {{scope==='all'?'quiet':''}}">{{scope==='daily' ? '今天也可以喝' : '按豆龄排序'}}</text>
-        <button class="small sort" bindtap="toggleSort" disabled="{{!!busy}}">豆龄 {{sortText}} ⇄</button>
+      <view class="bean-grid {{listMode?'list-mode':'compact'}}">
+        <view wx:for="{{cards}}" wx:key="id" class="bean-card {{item.group}}">
+          <template is="bean" data="{{item:item,inventory:false,listMode:listMode,folded:listMode && expandedBeanId!==item.id}}"/>
+          <view class="bean-actions">
+            <button class="catalog-main" data-id="{{item.id}}" disabled="{{!!busy || !item.canOrder || !!item.existing}}" bindtap="order">
+              {{item.existing ? '已点单 · '+item.statusLabel : item.canOrder ? '就喝这款' : '余量不足 8 g'}}
+            </button>
+          </view>
+        </view>
       </view>
-      <block wx:for="{{cards}}" wx:key="id">
-      <view class="card bean">
-        <template is="bean" data="{{item,showAge:scope==='all',busy}}"/>
-      </view>
-      </block>
       <view wx:if="{{!cards.length && (scope!=='taste' || hasAI)}}" class="meta empty">{{query || (scope==='all' && filtered) ? '没有找到匹配的豆子。' : '暂时没有可选豆子。'}}</view>
     </block>
     <block wx:else>
@@ -134,7 +111,7 @@
         </view>
       </view>
     </block>
-    <view class="links">
+    <view class="catalog-dock links">
       <button wx:if="{{isOperator}}" class="small" bindtap="openStudio">制作台</button>
       <button class="small" bindtap="openRecords">冲煮记录</button>
       <button wx:if="{{isOperator}}" class="small" bindtap="openInventory">库存管理</button>

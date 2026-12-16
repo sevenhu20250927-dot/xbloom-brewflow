@@ -1,7 +1,9 @@
 const store = require('../../lib/store')
 const {agSource} = require('../../lib/feedback-decision')
 const {recognize,recognizeText} = require('../../lib/bean-photo')
+const {readListMode,chooseLayout,toggleBeanDetails} = require('../../components/bean-catalog/layout')
 
+const {byAge,beanCard,stockSummary,bucketDay,processOptions,matchesBean} = require('../../lib/menu-daily')
 const textFields = [
   {key:'roaster',label:'烘焙商'}, {key:'name',label:'豆名',required:true},
   {key:'origin',label:'产地'}, {key:'variety',label:'品种'}, {key:'process',label:'处理法'},
@@ -45,8 +47,9 @@ function chooseFile() {
 }
 
 Page({
-  data:{textFields,beanList:[],query:'',history:false,stockCount:0,consumedCount:0,operator:false,editing:false,busy:false,recognizing:false,scanError:'',labelText:'',showText:false,photoDraft:false,form:asForm(),importList:[],selected:0,notice:'',error:''},
+  data:{textFields,processOptions,listMode:true,processKey:'all',sortOrder:'new',summary:'',beanList:[],query:'',history:false,stockCount:0,consumedCount:0,operator:false,editing:false,busy:false,recognizing:false,scanError:'',labelText:'',showText:false,photoDraft:false,form:asForm(),importList:[],selected:0,notice:'',error:''},
   onShow(){
+    this.setData({listMode:readListMode()})
     clearInterval(this.inventoryTimer)
     this.inventoryTimer=setInterval(()=>{
       if (!this.data.editing && !this.data.busy) this.syncBeans()
@@ -87,10 +90,26 @@ Page({
     const needle = q.trim().toLowerCase()
     const beans = this.beans || []
     const consumedCount = beans.filter(b => b.remaining_grams === 0).length
-    const rows = beans.filter(b => (b.remaining_grams === 0) === this.data.history &&
-      (!needle || [b.name,b.roaster,b.origin,b.flavor,b.process].some(v => String(v || '').toLowerCase().includes(needle))))
-    this.setData({consumedCount,stockCount:beans.length-consumedCount,
-      beanList:rows.map(b => ({...b,agLabel:agSource(b) === 'missing' ? '未提供（拟方暂估 90）' : b.ag_color + (agSource(b) === 'measured' ? '（实测）' : '（估值或待核实）'),totalLabel:b.total_grams == null ? '未知' : b.total_grams + ' g'}))})
+    const day = bucketDay()
+    const rows = beans.filter(b => (b.remaining_grams === 0) === this.data.history && matchesBean(b,needle,this.data.processKey))
+    const sorted = byAge(rows,day,this.data.sortOrder)
+    this.setData({consumedCount,stockCount:beans.length-consumedCount,summary:stockSummary(rows),
+      beanList:sorted.map(b => ({...beanCard(b,day),storage:b.storage_state,remaining_grams:b.remaining_grams,
+        agLabel:agSource(b) === 'missing' ? '未提供（拟方暂估 90）' : b.ag_color + (agSource(b) === 'measured' ? '（实测）' : '（估值或待核实）'),
+        totalLabel:b.total_grams == null ? '未知' : b.total_grams + ' g'}))})
+  },
+  chooseLayout,toggleBeanDetails,
+  chooseProcess(e) {
+    this.setData({processKey:e.currentTarget.dataset.key})
+    this.filter(this.data.query)
+  },
+  toggleSort() {
+    this.setData({sortOrder:this.data.sortOrder==='new' ? 'old' : 'new'})
+    this.filter(this.data.query)
+  },
+  clearFilters() {
+    this.setData({processKey:'all',query:''})
+    this.filter('')
   },
   search(e){ this.setData({query:e.detail.value}); this.filter(e.detail.value) },
   chooseList(e) {
@@ -122,7 +141,20 @@ Page({
     this.setData({editing:true,photoDraft:false,scanError:'',newBean:!this.original,form:asForm(this.original || {}),importList:[],notice:'',error:''})
     wx.pageScrollTo({scrollTop:0,duration:100})
   },
-  toggleLabelText() { this.setData({showText:!this.data.showText}) },
+  toggleLabelText() {
+    this.setData({showText:!this.data.showText,scanError:''})
+    wx.pageScrollTo({scrollTop:0,duration:100})
+  },
+  confirmPhoto(e) {
+    if (this.data.busy || !this.data.operator) return
+    wx.showModal({title:'拍豆袋入库',content:'将一张包装标签照片发给 DeepSeek，核对后保存。',confirmText:'选择照片',
+      success:r=>{
+        if (!r.confirm) return
+        this.setData({showText:false})
+        wx.pageScrollTo({scrollTop:0,duration:100})
+        this.scanBag(e)
+      }})
+  },
   inputLabelText(e) { this.setData({labelText:e.detail.value}) },
   async scanBag(e) {
     if (this.data.busy || !this.data.operator) return
@@ -160,7 +192,8 @@ Page({
   },
   async pick() {
     if (this.data.busy || !this.data.operator) return
-    this.setData({busy:true,error:'',scanError:'',notice:'',importList:[],editing:false})
+    this.setData({busy:true,error:'',scanError:'',notice:'',importList:[],editing:false,showText:false})
+    wx.pageScrollTo({scrollTop:0,duration:100})
     try {
       const file = await chooseFile()
       if (!file || file.size > 4*1024*1024) throw Error('请选择小于 4 MB 的豆卡 JSON')

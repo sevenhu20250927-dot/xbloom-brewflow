@@ -6,9 +6,10 @@
     <view wx:if="{{editing}}" class="card">
       <view class="heading">{{editing === 'add' ? '添加' : '编辑'}}{{label}}</view>
       <input class="field" value="{{name}}" bindinput="typeName" maxlength="40" placeholder="{{label}}名称" disabled="{{busy || internal}}"/>
-      <label>拟方提示词（选填）
-        <textarea class="field" value="{{prompt}}" bindinput="typePrompt" maxlength="500" disabled="{{busy}}" placeholder="{{kind === 'grinders' ? '例如：这台磨细粉偏多，拟方时请留意尾段流速。' : '例如：这款滤杯下水较慢，希望尾段少一些扰动。'}}"/>
+      <label>器材拟方规则（选填）
+        <textarea class="field" value="{{prompt}}" bindinput="typePrompt" maxlength="500" disabled="{{busy}}" placeholder="例如：水洗用五段。日晒用四段。"/>
       </label>
+      <view class="muted">每条规则单独一行。选中这{{kind === 'grinders' ? '台磨' : '只滤杯'}}后，按处理法匹配骨架，自动核对注水段数。本杯可手动改骨架。</view>
       <label wx:if="{{editing === 'add' && kind === 'grinders'}}"><switch color="#49666b" checked="{{c40}}" bindchange="setC40" disabled="{{busy}}"/>C40（按格数记录）</label>
       <view class="row"><button size="mini" class="main" bindtap="change" disabled="{{busy || !name}}">保存</button><button size="mini" bindtap="closeEditor" disabled="{{busy}}">取消</button></view>
     </view>

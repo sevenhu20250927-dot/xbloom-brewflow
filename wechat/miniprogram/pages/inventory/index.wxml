@@ -1,15 +1,11 @@
-<view class="wrap">
-  <view class="gallery-heading">
-    <view class="gallery-copy">
-      <view class="title">豆库</view>
+<import src="../../components/bean-catalog/index.wxml"/>
+<view class="catalog inventory">
+  <template wx:if="{{!editing}}" is="catalogHeader" data="{{title:'豆库',art:'/art/inventory.jpg',summary:summary}}"/>
+  <view wx:if="{{operator && privateMode && !editing}}" class="sync-panel">
+    <view class="catalog-row">
+      <text class="catalog-count">{{syncLabel || '我的微信豆库'}}</text>
+      <button class="small" bindtap="syncBeans" disabled="{{syncing || busy}}" loading="{{syncing}}">立即同步</button>
     </view>
-    <view class="gallery-art art-window art-inventory" aria-hidden="true">
-      <image class="art-image" src="/art/inventory.jpg" mode="widthFix"/>
-    </view>
-  </view>
-  <view wx:if="{{operator && privateMode && !editing}}" class="card"><view class="name">我的微信豆库</view>
-    <view class="muted">{{syncLabel || '本地库存'}}</view>
-    <button size="mini" bindtap="syncBeans" disabled="{{syncing || busy}}" loading="{{syncing}}">立即同步</button>
     <button wx:for="{{conflicts}}" wx:key="id" size="mini" data-index="{{index}}" bindtap="resolveBean">核对「{{item.name}}」</button>
   </view>
   <view wx:if="{{error}}" class="error">{{error}}</view><view wx:if="{{notice}}" class="notice">{{notice}}</view>
@@ -31,9 +27,9 @@
     <view class="actions"><button class="primary" disabled="{{busy}}" loading="{{busy}}" bindtap="save">保存豆卡</button><button disabled="{{busy}}" bindtap="close">返回</button></view>
   </view>
   <block wx:else>
-    <view wx:if="{{operator}}" class="card"><view class="name">拍豆袋入库</view><view class="muted">将一张包装标签照片发给 DeepSeek，核对后保存。</view>
-      <button class="primary" disabled="{{busy}}" loading="{{recognizing}}" bindtap="scanBag">{{recognizing?'正在识别豆袋…':'拍照或从相册选择'}}</button>
-      <button disabled="{{busy}}" bindtap="toggleLabelText">{{showText?'收起袋标文字':'用袋标文字识别'}}</button>
+    <view wx:if="{{operator && (showText || scanError || recognizing)}}" class="card">
+      <view class="name">{{showText?'文本建卡':'拍豆袋入库'}}</view><view class="muted">将{{showText?'袋标文字':'一张包装标签照片'}}发给 DeepSeek，核对后保存。</view>
+      <view wx:if="{{recognizing}}" class="muted">正在识别豆袋…</view>
       <block wx:if="{{showText}}">
         <textarea class="field" maxlength="4000" value="{{labelText}}" bindinput="inputLabelText" placeholder="粘贴从豆袋照片中提取的文字"/>
         <button disabled="{{busy || !labelText}}" data-source="text" bindtap="scanBag">识别文字并核对</button>
@@ -44,27 +40,33 @@
       </view>
       <navigator url="/pages/settings/index?section=ai" class="muted">个人 AI 设置 ›</navigator>
     </view>
-    <view wx:if="{{operator}}" class="actions"><button disabled="{{busy}}" bindtap="edit">录入新豆</button><button disabled="{{busy}}" bindtap="pick">从微信文件导入</button></view>
     <view wx:if="{{importList.length}}" class="card"><view class="name">选择要导入的豆卡</view><view class="muted">相同编号仅首次入库，再次导入会保留当前余量。</view>
       <checkbox-group bindchange="select">
         <label class="import-row" wx:for="{{importList}}" wx:key="id"><checkbox color="#49666b" disabled="{{item.exists || busy}}" checked="{{item.checked}}" value="{{item.id}}"/><text>{{item.roaster}} {{item.name}} · {{item.remaining}} g {{item.exists?'（已有）':''}}</text></label>
       </checkbox-group>
       <view class="actions"><button class="primary" disabled="{{!selected || busy}}" loading="{{busy}}" bindtap="importBeans">导入 {{selected}} 张</button><button disabled="{{busy}}" bindtap="close">取消</button></view>
     </view>
-    <view class="actions">
-      <button class="{{!history?'primary':''}}" data-scope="stock" bindtap="chooseList">当前库存 · {{stockCount}}</button>
-      <button class="{{history?'primary':''}}" data-scope="history" bindtap="chooseList">历史消耗 · {{consumedCount}}</button>
+    <template is="catalogFilters" data="{{query:query,processOptions:processOptions,processKey:processKey,listMode:listMode}}"/>
+    <view class="catalog-row list-controls">
+      <button class="small {{!history?'active':''}}" data-scope="stock" bindtap="chooseList">在喝 · {{stockCount}}</button>
+      <button class="small {{history?'active':''}}" data-scope="history" bindtap="chooseList">历史消耗 · {{consumedCount}}</button>
+      <button class="small sort" bindtap="toggleSort">豆龄 {{sortOrder==='new'?'新 → 老':'老 → 新'}}</button>
     </view>
-    <input class="field" placeholder="搜烘焙商、豆名、产地或风味" value="{{query}}" bindinput="search"/>
-    <view wx:if="{{!beanList.length}}" class="muted">{{query?'未找到匹配的豆子':history?'暂无已消耗豆卡':'暂无库存'}}</view>
-    <view wx:for="{{beanList}}" wx:key="id" class="card">
-      <view wx:if="{{item.roaster}}" class="muted">{{item.roaster}}</view><view class="name">{{item.name}}</view>
-      <view class="muted">{{item.origin}} {{item.process}} {{item.variety}}</view>
-      <view wx:if="{{item.flavor}}" class="muted">{{item.flavor}}</view>
-      <view>余 {{item.remaining_grams}} g <text wx:if="{{operator}}">／总 {{item.totalLabel}}</text></view>
-      <view class="muted">AG {{item.agLabel}} {{item.roast_date}} {{item.storage_state}}</view>
-      <button wx:if="{{operator}}" class="edit" size="mini" disabled="{{busy}}" data-id="{{item.id}}" bindtap="edit">修改豆卡</button>
-      <button wx:if="{{operator && item.remaining_grams > 0}}" size="mini" disabled="{{busy || syncing}}" data-id="{{item.id}}" bindtap="consumeBag">整袋标为已消耗</button>
+    <view wx:if="{{!beanList.length}}" class="muted empty">{{query || processKey!=='all'?'未找到匹配的豆子':history?'暂无已消耗豆卡':'暂无库存'}}</view>
+    <view class="bean-grid {{listMode?'list-mode':'compact'}}">
+      <view wx:for="{{beanList}}" wx:key="id" class="bean-card {{item.group}}">
+        <template is="bean" data="{{item:item,inventory:true,operator:operator,listMode:listMode,folded:listMode && expandedBeanId!==item.id}}"/>
+        <view wx:if="{{operator}}" class="bean-actions">
+          <button class="small" disabled="{{busy}}" data-id="{{item.id}}" bindtap="edit">编辑</button>
+          <button wx:if="{{item.remaining_grams > 0}}" class="small used-up" disabled="{{busy || syncing}}" data-id="{{item.id}}" bindtap="consumeBag">整袋用完</button>
+        </view>
+      </view>
+    </view>
+    <view wx:if="{{operator && !importList.length}}" class="catalog-dock">
+      <button class="small" disabled="{{busy}}" bindtap="pick">文件导入</button>
+      <button class="small" disabled="{{busy}}" bindtap="toggleLabelText">{{showText?'收起文字':'文本建卡'}}</button>
+      <button class="small" disabled="{{busy}}" loading="{{recognizing && !showText}}" bindtap="confirmPhoto">拍豆袋</button>
+      <button class="catalog-main" disabled="{{busy}}" bindtap="edit">＋ 新豆卡</button>
     </view>
   </block>
 </view>

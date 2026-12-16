@@ -76,7 +76,7 @@ function rule(input) {
     }
   }
   if (!['','保持','保持当前','保持当前参数','1:14','1:15','1:16','1:17','冰冲','冰饮','陈豆方案','老豆方案'].includes(target) && !adjusts[target] &&
-      !finesObservation && !plan.structureRequest && !plan.decision?.candidates.some(c=>c.source==='request')) {
+      !finesObservation && !plan.structureRequest && plan.appliedRule?.source!=='request' && !plan.decision?.candidates.some(c=>c.source==='request')) {
     throw Error('本地规则支持保持、更甜、更干净、减少苦、更浓、更清爽或指定 1:14–1:17。自由描述可选 DeepSeek。')
   }
   const {resize,adjustOne,executableWater}=require('./plan-payload')
@@ -102,7 +102,7 @@ function rule(input) {
   return {title:bean.name+' · '+(target||'本杯配方'),mode,goal,payload:draft,
     ...(identity?{skeleton:identity}:{}),reason_code:route.reason_code,rationale:message,
     risks:[plan.card.ag_source!=='measured'?'AG 未实测，继续以本杯品饮核对。':'请按本杯品饮复核。'],
-    evidence:[],source:'本地规则'}
+    evidence:plan.appliedRule ? [plan.appliedRule] : [],source:'本地规则'}
 }
 async function plan(options) {
   const {bean,dose,mode,goal,state,person_id,currentDraft,note} = options
@@ -112,7 +112,6 @@ async function plan(options) {
     ...(options.grinder ? {grinder:mills.checkDialGear(options.grinder)} : {}),
     ...contract.planningHistory(bean.id,person_id,state,options.c40 || options.grinder),preference:{...pref,person_id},
     revision:currentDraft ? {current_payload:currentDraft.payload,skeleton:currentDraft.skeleton,note} : null}
-  if (!options.useAI) return rule(input)
   const gear = options.grinder || options.c40
   const grinder = gear ? (state.grinders || []).find(row=>row.id===gear.grinder_id)
     : mode==='xbloom' ? state.internalGrinder : null
@@ -122,13 +121,17 @@ async function plan(options) {
     if (row && !row.archived && row.recipe_prompt?.trim()) notes[kind] = {name:row.name, note:row.recipe_prompt.trim()}
   }
   if (Object.keys(notes).length) input.equipment_notes = notes
+  if (!options.useAI) return rule(input)
   input.bean=project(bean,beanFields)
-  let draft
+  let draft, target = currentDraft && requestedSkeleton(note)
   if (personal.configured()) {
     draft = await personalResult(input)
-  } else draft = await deepseek(input,state)
+  } else {
+    // 共享工作室的云函数可能仍是旧版，不能直接接受未落实器材规则的程序。
+    if (!currentDraft && input.equipment_notes) target = contract.buildPlan(input).appliedRule?.target
+    draft = await deepseek(input,state)
+  }
   frames(draft.payload)
-  const target = currentDraft && requestedSkeleton(note)
   if (target && !matchesSkeleton(target,draft.skeleton,draft.payload)) {
     throw Error('本次要求骨架 '+target+'，返回的配方为'+(draft.skeleton ? '骨架 '+draft.skeleton : '未标注骨架')+'、'+draft.payload.recipe.pours.length+' 段注水，请重新拟方。')
   }

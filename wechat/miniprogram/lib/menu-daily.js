@@ -1,9 +1,6 @@
-// 今日豆单的排序、随机推荐与卡片辅助信息。纯函数，不依赖 wx，可离线测试。
+// 点单与豆库共用的排序、筛选与豆卡展示。纯函数，不依赖 wx，可离线测试。
 const {roastAgeDays} = require('./plan-contract')
 
-const SHELF_DAYS = 60      // 赏味期总天数：烘焙日起 60 天
-const FRESH_LIMIT = 14     // 剩余 ≤14 天进入「临期」
-const RANDOM_MAX_AGE = 90  // 豆龄超过 90 天不主动推荐（与陈豆规则同一条线）
 const MIN_GRAMS = 8        // 与 canOrder 同一个门槛
 
 function byName(a,b) {
@@ -23,36 +20,21 @@ function byAge(beans,day,order = 'old') {
   })
 }
 
-// 随机池：余量够一份、且豆龄不超过 90 天。
-// 豆龄未知的豆子保留在池内——没有依据说它超过 90 天，排除它等于惩罚没填日期的豆。
-function randomPool(beans,day) {
-  return beans.filter(b => {
-    if (!(b.remaining_grams >= MIN_GRAMS)) return false
-    const age = roastAgeDays(b.roast_date,day)
-    return age === null || age <= RANDOM_MAX_AGE
-  })
+// 烘焙当天为第 0 天。豆卡和点单筛选共用分档，按上限依次匹配。
+const ageBands = [
+  {label:'0–7 天',tone:'yellow',max:7},
+  {label:'8–45 天',tone:'green',max:45},
+  {label:'46–59 天',tone:'orange',max:59},
+  {label:'60 天及以上',tone:'ochre'},
+]
+const unknownAge = {label:'豆龄未知',tone:'unknown'}
+const ageOptions = [{label:'不限'},...ageBands,unknownAge]
+function ageBand(age) {
+  return age === null ? unknownAge : ageBands.find(band=>band.max == null || age <= band.max)
 }
-
-// 抽一支。excludeId 用来避免连续两次抽到同一支；只剩一支时允许重复。
-// rng 可注入，便于测试确定性。
-function pickRandom(beans,day,excludeId,rng = Math.random) {
-  const pool = randomPool(beans,day)
-  if (!pool.length) return null
-  const rest = pool.filter(b => String(b.id) !== String(excludeId))
-  const list = rest.length ? rest : pool
-  return list[Math.min(list.length-1,Math.floor(rng()*list.length))]
-}
-
-// 赏味期胶囊。没有烘焙日也返回胶囊，标成 unknown，让每张卡的视觉结构一致。
-// 不伪造天数，也不用「豆龄未知」以外的推断文案。
-function shelfBadge(bean,day) {
-  const age = roastAgeDays(bean.roast_date,day)
-  if (age === null) return {tone:'unknown',label:'豆龄未知'}
-  const left = SHELF_DAYS-age
-  if (left > FRESH_LIMIT) return {tone:'fresh',label:'赏味期 · 余 '+left+' 天'}
-  if (left >= 1) return {tone:'soon',label:'临期 · 余 '+left+' 天'}
-  if (left === 0) return {tone:'soon',label:'赏味期最后一天'}
-  return {tone:'over',label:'已过赏味期 '+(-left)+' 天'}
+function ageBadge(age) {
+  if (age === null) return unknownAge
+  return {tone:ageBand(age).tone,label:'烘后 '+age+' 天'}
 }
 
 // 余量条。总克数未知时不伪造比例，只回文字，页面据此不画进度条。
@@ -64,4 +46,36 @@ function stockBar(bean) {
   return {known:true,percent,label:'余 '+remaining+' g'}
 }
 
-module.exports = {SHELF_DAYS,FRESH_LIMIT,RANDOM_MAX_AGE,MIN_GRAMS,byAge,randomPool,pickRandom,shelfBadge,stockBar}
+const processes = [
+  {key:'all',label:'全部'},
+  {key:'washed',label:'水洗',pattern:/水洗|washed/i},
+  {key:'natural',label:'日晒',pattern:/日晒|natural/i},
+  {key:'honey',label:'蜜处理',pattern:/蜜处理|蜜處理|红蜜|黄蜜|黑蜜|白蜜|honey/i},
+  {key:'special',label:'厌氧/特殊',pattern:/厌氧|特殊|浸渍|发酵|酵母|anaerobic|maceration|ferment/i}
+]
+const methods = processes.slice(1).reverse()
+const processOptions = processes.map(({key,label})=>({key,label})).concat({key:'other',label:'其他'})
+function category(bean) {
+  const method = bean.process || ''
+  // 厌氧日晒等复合工艺归入特殊，保留豆卡上的完整处理法。
+  return methods.find(item=>item.pattern.test(method)) || {key:'other',label:method}
+}
+function matchesBean(bean,query,processKey) {
+  if (processKey !== 'all' && category(bean).key !== processKey) return false
+  return !query || [bean.roaster,bean.name,bean.origin,bean.region,bean.desktop_details?.region,
+    bean.process,bean.variety,bean.flavor].some(value=>String(value || '').toLowerCase().includes(query))
+}
+function beanCard(b,day) {
+  const group = category(b)
+  const origin = [b.origin,b.variety,b.roast_level,group.label !== b.process && b.process].filter(Boolean).join(' · ')
+  const flavors = String(b.flavor || '').split(/[、,，;；/|·\n]+|\s+(?=[\u3400-\u9fff])/)
+    .map(word=>word.trim()).filter(Boolean)
+  return {id:b.id,roaster:b.roaster || '',title:b.name,origin,flavors:[...new Set(flavors)],group:group.key,method:group.label,
+    ageBadge:ageBadge(roastAgeDays(b.roast_date,day)),stock:stockBar(b)}
+}
+function stockSummary(rows) {
+  const grams = rows.reduce((sum,b)=>sum+Number(b.remaining_grams || 0),0)
+  return rows.length+' 张豆卡 · 余 '+Math.round(grams*10)/10+' g'
+}
+const bucketDay = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0,10)
+module.exports = {MIN_GRAMS,byAge,ageBand,ageOptions,stockBar,bucketDay,beanCard,stockSummary,matchesBean,processOptions}

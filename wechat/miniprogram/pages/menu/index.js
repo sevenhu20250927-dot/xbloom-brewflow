@@ -4,7 +4,8 @@ const config = require('../../config')
 const {ordersFor,statusLabels,menuSelection} = require('../../lib/menu-orders')
 const {roastAgeDays} = require('../../lib/plan-contract')
 const {bypassSetting,bypassVolume} = require('../../lib/bypass-preference')
-const {byAge,pickRandom,shelfBadge,stockBar} = require('../../lib/menu-daily')
+const {readListMode,chooseLayout,toggleBeanDetails} = require('../../components/bean-catalog/layout')
+const {byAge,ageBand,ageOptions,beanCard,stockSummary,bucketDay,processOptions,matchesBean,MIN_GRAMS} = require('../../lib/menu-daily')
 
 const same = (a,b) => a != null && b != null && String(a) === String(b)
 const get = (rows,id) => rows.find(row => same(row.id,id))
@@ -23,37 +24,29 @@ function bypassPreview(mode,raw,ratio) {
     return '以 15 g 豆为例，过粉 '+water+' ml + 旁通 '+ml+' ml，共 '+(water+ml)+' ml。'
   } catch (err) { return err.message }
 }
-const ageOptions = [
-  {label:'不限'}, {label:'大于 15 天',days:15}, {label:'大于 30 天',days:30},
-  {label:'陈豆（大于 60 天）',days:60}, {label:'豆龄未知',unknown:true},
-]
 function facetValue(bean, key) {
   const value = key === 'region' ? (bean.desktop_details?.region || bean.region || bean.origin) : bean[key]
   return String(value || '').trim() || '未填写'
 }
-const bucketDay = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0,10)
 const SORT_KEY = 'menu-sort'
 const sortLabel = order => order === 'new' ? '新 → 老' : '老 → 新'
 Page({
-  data:{ loading:true,busy:'',error:'',notice:'',scope:'daily',query:'',cards:[],orders:[],
+  data:{ loading:true,busy:'',error:'',notice:'',scope:'all',query:'',cards:[],orders:[],
     isOperator:false,personIndex:0,people:[],personName:'',preference:'',editingPreference:false,
-    hasAI:false,activeOrders:0,day:'',version:config.version,selected:{},filters:[],filtered:false,ageOptions,ageIndex:0,bypassModes,
-    sortOrder:'old',sortText:'老 → 新',lucky:null,luckyNote:'',luckyFlip:false },
+    hasAI:false,activeOrders:0,selected:{},filters:[],filtered:false,ageOptions,ageIndex:0,bypassModes,
+    processOptions,listMode:true,processKey:'all',filtersOpen:false,sortText:'老 → 新',summary:'' },
   onLoad(options = {}) {
     this.recs = {}
-    this.luckyBeanId = null
     this.sortOrder = wx.getStorageSync(SORT_KEY) === 'new' ? 'new' : 'old'
     const info = wx.getAccountInfoSync?.().miniProgram
     const version = (info?.envVersion === 'release' && info.version) || config.version
     const preferencesOnly = options.section === 'preferences'
-    this.setData({preferencesOnly,day:bucketDay(),version,scope:options.scope === 'taste' ? 'taste' : 'daily',
-      sortOrder:this.sortOrder,sortText:sortLabel(this.sortOrder)})
+    this.setData({preferencesOnly,scope:options.scope === 'taste' ? 'taste' : 'all',
+      sortText:sortLabel(this.sortOrder)})
     wx.setNavigationBarTitle({title:preferencesOnly ? '用户口味偏好' : '今日咖啡豆单 · v'+version})
   },
   onShow() {
-    // 只有重新进入页面才收起推荐；页内切换 tab 走 chooseScope，不经过这里。
-    this.luckyBeanId = null
-    this.setData({lucky:null,luckyNote:'',luckyFlip:false})
+    if (!this.data.preferencesOnly) this.setData({listMode:readListMode()})
     this.loadMenu()
   },
   loadMenu() {
@@ -73,7 +66,7 @@ Page({
       const selected = this.data.preferencesOnly ? people.findIndex(p=>same(p.id,this.settingsPerson)) : -1
       const personIndex = selected < 0 ? index : selected
       this.selectionKey = key
-      this.setData({loading:false,isOperator,people,personIndex,day:bucketDay(),error:''})
+      this.setData({loading:false,isOperator,people,personIndex,error:''})
       this.renderMenu()
     } catch (err) {
       if (n === this.serial) this.setData({loading:false,error:err.message || String(err)})
@@ -81,7 +74,7 @@ Page({
   },
   renderMenu() {
     const state = this.snapshot, person = this.data.people[this.data.personIndex]
-    if (!state || !person) { this.setData({personName:'',preference:'',cards:[],orders:[]}); return }
+    if (!state || !person) { this.setData({personName:'',preference:'',cards:[],orders:[],summary:''}); return }
     const profile = state.preferences.find(p => same(p.person_id,person.id))
     this.setData({personName:person.name,
       preference:profile?.preference_text || '', targetRatio:profile?.target_ratio || 16,
@@ -93,15 +86,15 @@ Page({
     const query = this.data.query.trim().toLowerCase()
     const recs = this.recs[person.id] || []
     const byId = new Map(recs.map(r => [String(r.bean_id),r]))
-    let beans = this.data.scope === 'taste' ? recs.map(r => get(state.beans,r.bean_id)).filter(b => b && b.remaining_grams >= 8) :
-      this.data.scope === 'daily' && !query ? state.beans.filter(b => b.remaining_grams >= 8) : state.beans.filter(b => b.remaining_grams > 0)
-    if (query) beans = state.beans.filter(b => b.remaining_grams > 0 &&
-      [b.roaster,b.name,b.origin,b.process,b.variety,b.flavor].some(value => String(value || '').toLowerCase().includes(query)))
+    const day = bucketDay()
+    const stocked = state.beans.filter(b=>b.remaining_grams > 0)
+    let beans = []
     let filters = []
     const selected = {...this.data.selected}
-    const day = bucketDay()
-    if (this.data.scope === 'all') {
-      const stocked = state.beans.filter(b => b.remaining_grams > 0)
+    if (this.data.scope === 'taste') {
+      beans = recs.map(r=>get(state.beans,r.bean_id)).filter(b=>b && b.remaining_grams >= MIN_GRAMS)
+    } else if (this.data.scope === 'all') {
+      beans = stocked.filter(b=>matchesBean(b,query,this.data.processKey))
       filters = Object.entries(facets).map(([key,label]) => {
         const values = [...new Set(stocked.map(b => facetValue(b,key)))].sort((a,b) => {
           if (a === '未填写') return 1
@@ -114,55 +107,34 @@ Page({
       beans = beans.filter(b => Object.entries(selected).every(([key,value]) => facetValue(b,key) === value))
       if (this.data.ageIndex) {
         const option = ageOptions[this.data.ageIndex]
-        beans = beans.filter(b => {
-          const age = roastAgeDays(b.roast_date,day)
-          return option.unknown ? age === null : age !== null && age > option.days
-        })
+        beans = beans.filter(b => ageBand(roastAgeDays(b.roast_date,day)) === option)
       }
+      beans = byAge(beans,day,this.sortOrder)
     }
-    // 今日推荐与全部豆子共用同一套豆龄排序；口味推荐保留 AI 给出的先后顺序。
-    if (this.data.scope !== 'taste') beans = byAge(beans,day,this.sortOrder)
-    const cards = beans.map(b => this.toCard(b,this.data.scope === 'taste' && !query ? byId.get(String(b.id)) : null,pending,day))
-    // 推荐卡单独构造，不依赖列表：切到别的 tab 再切回来，抽中的那支不会丢，也不会从列表里消失。
-    const luckyBean = this.luckyBeanId ? get(state.beans,this.luckyBeanId) : null
-    const lucky = luckyBean ? this.toCard(luckyBean,null,pending,day) : null
-    if (this.luckyBeanId && !luckyBean) this.luckyBeanId = null
+    const cards = beans.map(b => {
+      const rec = this.data.scope === 'taste' && byId.get(String(b.id))
+      const existing = pending.find(o=>same(o.bean_id,b.id))
+      return {...beanCard(b,day),story:rec?.story || '',reason:rec?.reason || '',canOrder:b.remaining_grams >= MIN_GRAMS,
+        existing:existing?.id || '',statusLabel:existing?.statusLabel || ''}
+    })
     const waiting = orders.filter(o => o.status === 'ordered')
-    this.setData({cards,lucky,orders:waiting,activeOrders:waiting.length,filters,selected,filtered:Object.keys(selected).length>0 || this.data.ageIndex>0,hasAI:!!this.recs[person.id]})
+    const filtered = Object.keys(selected).length>0 || this.data.ageIndex>0 || this.data.processKey!=='all'
+    this.setData({cards,summary:stockSummary(stocked),orders:waiting,activeOrders:waiting.length,filters,selected,filtered,hasAI:!!this.recs[person.id]})
   },
-  toCard(b,rec,pending,day) {
-    const existing = pending.find(o => same(o.bean_id,b.id))
-    return { id:b.id,roaster:b.roaster,title:b.name,origin:[b.origin,b.process,b.variety].filter(Boolean).join(' · '),
-      roastDate:b.roast_date || '',age:roastAgeDays(b.roast_date,day),flavor:b.flavor,story:rec?.story || '',reason:rec?.reason || '', canOrder:b.remaining_grams >= 8,
-      shelf:shelfBadge(b,day),stock:stockBar(b),
-      existing:existing?.id || '', statusLabel:existing?.statusLabel || '' }
+  chooseLayout,toggleBeanDetails,
+  chooseProcess(e) {
+    const selected = {...this.data.selected}
+    delete selected.process
+    this.setData({processKey:e.currentTarget.dataset.key,selected,notice:''})
+    this.renderMenu()
   },
+  toggleFilters() { this.setData({filtersOpen:!this.data.filtersOpen}) },
   toggleSort() {
     if (this.data.busy) return
     this.sortOrder = this.sortOrder === 'new' ? 'old' : 'new'
     wx.setStorageSync(SORT_KEY,this.sortOrder)
-    this.setData({sortOrder:this.sortOrder,sortText:sortLabel(this.sortOrder)})
+    this.setData({sortText:sortLabel(this.sortOrder)})
     this.renderMenu()
-  },
-  drawLucky() {
-    if (this.data.busy || !this.snapshot) return
-    const previous = this.luckyBeanId
-    const next = pickRandom(this.snapshot.beans,this.data.day,previous)
-    if (!next) {
-      const stocked = this.snapshot.beans.some(b => b.remaining_grams >= 8)
-      this.setData({lucky:null,luckyNote:stocked ? '库存豆龄都在 90 天以上，去列表里挑一支吧' : '现在没有够一份的豆'})
-      return
-    }
-    this.luckyBeanId = next.id
-    this.setData({luckyNote:''})
-    if (!previous) { this.renderMenu(); return }
-    // 换卡时先淡出再替换，避免「点了像没点」。180ms 后落回不透明。
-    this.setData({luckyFlip:true})
-    setTimeout(() => {
-      if (this.luckyBeanId !== next.id) return
-      this.renderMenu()
-      this.setData({luckyFlip:false})
-    },180)
   },
   choosePerson(e) {
     if (this.data.busy) return
@@ -174,11 +146,12 @@ Page({
   },
   chooseScope(e) {
     if (this.data.busy) return
-    this.setData({scope:e.currentTarget.dataset.scope,query:'',notice:'',error:'',editingPreference:false})
+    const scope = e.currentTarget.dataset.scope
+    this.setData({scope,query:'',notice:'',error:'',editingPreference:false})
     this.renderMenu()
   },
   search(e) {
-    this.setData({query:e.detail.value,scope:'all',notice:''})
+    this.setData({query:e.detail.value,notice:''})
     this.renderMenu()
   },
   chooseFilter(e) {
@@ -188,11 +161,11 @@ Page({
     const selected = {...this.data.selected}
     if (index) selected[key] = filter.options[index]
     else delete selected[key]
-    this.setData({selected})
+    this.setData({selected,...(key==='process' ? {processKey:'all'} : {})})
     this.renderMenu()
   },
   clearFilters() {
-    this.setData({selected:{},query:'',ageIndex:0})
+    this.setData({selected:{},query:'',ageIndex:0,processKey:'all'})
     this.renderMenu()
   },
   chooseAge(e) {

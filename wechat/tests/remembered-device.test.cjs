@@ -25,10 +25,10 @@ beforeEach(() => {
 })
 afterEach(() => { delete global.wx })
 
-test('冲煮常亮随开始、切回前台、结束与中止切换，取消开始不点亮',async t=>{
+test('常亮从制作准备持续到结束，取消开始仍留在准备页，切回前台恢复',async t=>{
   const switches = []
   let confirmed = true
-  wx.setKeepScreenOn = ({keepScreenOn})=>switches.push(keepScreenOn)
+  wx.setKeepScreenOn = ({keepScreenOn,success})=>{switches.push(keepScreenOn);success()}
   wx.showModal = ({success})=>success({confirm:confirmed})
   t.mock.method(store,'beginBrew',async p=>({id:'sim-cup',mode:p.mode}))
   t.mock.method(store,'finishBrew',async ()=>{})
@@ -42,7 +42,7 @@ test('冲煮常亮随开始、切回前台、结束与中止切换，取消开�
   manual.onShow()
   confirmed = false
   await manual.startCup()
-  assert.deepEqual(switches,[])
+  assert.deepEqual(switches,[true])
   confirmed = true
   await manual.startCup()
   manual.onHide()
@@ -73,20 +73,108 @@ test('冲煮常亮随开始、切回前台、结束与中止切换，取消开�
   assert.deepEqual(switches,[true,false])
 })
 
-test('微信拒绝常亮时，仍可完成并保存当杯',async t=>{
+test('常亮覆盖接受配方、润纸和放粉等待，按原配方重试也重新开启',async t=>{
+  const switches=[]
+  wx.setKeepScreenOn=({keepScreenOn,success})=>{switches.push(keepScreenOn);success()}
+  wx.showModal=({success})=>success({confirm:true})
+  const cup=page(studio,{connected:true,rinse:true,rinseEdit:'50'})
+  const rinse=t.mock.method(ble,'rinse',async ()=>{})
+  await cup.accept()
+  assert.deepEqual(switches,[true])
+  await cup.runRinse()
+  assert.equal(rinse.mock.callCount(),1)
+  assert.equal(cup.data.rinseDone,true)
+  assert.deepEqual(switches,[true])
+  cup.onHide()
+  cup.onShow()
+  cup.onUnload()
+  assert.deepEqual(switches,[true,false,true,false])
+
+  const retry=page(studio,{phase:'result',result:'failed',failedOrder:true})
+  retry.active={id:'cup',order_id:'order',recipe_id:1,bean_id:'bean',mode:'xbloom'}
+  t.mock.method(store,'state',async ()=>({
+    orders:[{id:'order',status:'failed',brew_id:'cup'}],
+    beans:[{id:'bean',remaining_grams:30}],recipes:[{...retry.baseRecipe,mode:'xbloom'}]
+  }))
+  await retry.prepareFailedRetry()
+  assert.equal(retry.data.phase,'prepare',retry.data.error)
+  assert.equal(switches.at(-1),true)
+  retry.onUnload()
+  assert.equal(switches.at(-1),false)
+})
+
+test('常亮切回前台重新申请，忽略上次开启和关闭的迟到回调',t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const calls=[]
+  wx.setKeepScreenOn=options=>calls.push(options)
+  const cup=page(studio,{phase:'prepare',connected:true})
+  cup.onShow()
+  assert.equal(cup.screenAwake,false)
+  cup.onHide()
+  cup.onShow()
+  calls[2].success()
+  calls[1].success()
+  calls[0].fail()
+  t.mock.timers.tick(3000)
+  assert.equal(cup.screenAwake,true)
+  cup.onHide()
+  calls[3].fail()
+  cup.onShow()
+  assert.deepEqual(calls.map(c=>c.keepScreenOn),[true,false,true,false,true])
+  cup.onUnload()
+  calls[4].success()
+  calls[5].success()
+  assert.equal(cup.screenAwake,false)
+})
+
+test('常亮失败可恢复，退出时撤销待重试的申请',t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const switches=[]
+  wx.setKeepScreenOn=({keepScreenOn,success,fail})=>{
+    switches.push(keepScreenOn)
+    if (keepScreenOn && switches.length!==2) fail()
+    else success()
+  }
+  const cup=page(studio,{phase:'prepare',connected:true})
+  cup.onShow()
+  t.mock.timers.tick(500)
+  assert.equal(cup.screenAwake,true)
+  cup.onHide()
+  cup.onShow()
+  cup.onUnload()
+  t.mock.timers.tick(3000)
+  assert.deepEqual(switches,[true,true,false,true,false])
+})
+
+test('微信拒绝常亮时仅重试两次，接口抛错仍可冲煮并保存当杯',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
   const toasts=[]
-  wx.setKeepScreenOn = ({fail})=>fail()
+  let attempts=0
+  wx.setKeepScreenOn = ({fail})=>{
+    if (++attempts===1) throw Error('模拟常亮接口异常')
+    fail()
+  }
   wx.showToast = ({title})=>toasts.push(title)
   wx.showModal = ({success})=>success({confirm:true})
-  t.mock.method(store,'beginBrew',async ()=>({id:'sim',mode:'manual'}))
-  t.mock.method(store,'finishBrew',async ()=>{})
-  const cup=page(studio,{phase:'prepare',modeIndex:2,orderId:'sim',beanId:'sim'})
+  const begin=t.mock.method(store,'beginBrew',async ()=>({id:'sim',mode:'xbloom'}))
+  const save=t.mock.method(store,'finishBrew',async ()=>{})
+  t.mock.method(ble,'load',async ()=>{})
+  const start=t.mock.method(ble,'start',async ()=>{})
+  const cup=page(studio,{phase:'prepare',connected:true,orderId:'sim',beanId:'sim'})
   cup.recipe={id:'sim',payload:{doseGrams:15}}
   await cup.startCup()
   assert.equal(cup.data.phase,'running')
+  assert.deepEqual(toasts,[])
+  t.mock.timers.tick(500)
+  t.mock.timers.tick(1000)
+  t.mock.timers.tick(3000)
+  assert.equal(attempts,3)
+  assert.equal(begin.mock.callCount(),1)
+  assert.equal(start.mock.callCount(),1)
   assert.deepEqual(toasts,['未能开启屏幕常亮'])
   await cup.finish('completed','模拟完成',false,15)
   assert.equal(cup.data.result,'completed')
+  assert.equal(save.mock.callCount(),1)
 })
 
 test('manual selection saves after handshake; a new preparation connects once and never starts water or grinding', async t => {

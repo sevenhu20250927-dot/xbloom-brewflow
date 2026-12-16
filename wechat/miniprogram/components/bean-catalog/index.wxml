@@ -1,0 +1,57 @@
+<template name="catalogHeader">
+  <view class="catalog-header">
+    <image class="catalog-art" src="{{art}}" mode="aspectFill" aria-hidden="true"/>
+    <view class="catalog-caption">
+      <view class="catalog-title">{{title}}</view>
+      <view class="catalog-count">{{summary}}</view>
+    </view>
+    <navigator class="catalog-settings" url="/pages/settings/index">设置</navigator>
+  </view>
+</template>
+
+<template name="catalogLayout">
+  <view class="catalog-layout">
+    <button class="{{listMode?'active':''}}" data-layout="list" bindtap="chooseLayout" aria-label="{{listMode?'单列，已选中':'切换为单列'}}">单列</button>
+    <button class="{{listMode?'':'active'}}" data-layout="grid" bindtap="chooseLayout" aria-label="{{listMode?'切换为双列':'双列，已选中'}}">双列</button>
+  </view>
+</template>
+
+<template name="catalogFilters">
+  <view class="catalog-tools {{collapseMethods?'collapse-methods':''}}">
+    <view class="catalog-search">
+      <icon type="search" size="16" color="#555951"/>
+      <input type="text" confirm-type="search" value="{{query}}" bindinput="search" placeholder-class="catalog-placeholder" placeholder="搜豆名、产区、烘焙商或风味…"/>
+      <button wx:if="{{query}}" class="catalog-reset" bindtap="clearFilters">重置</button>
+    </view>
+    <template is="catalogLayout" data="{{listMode:listMode}}"/>
+    <view class="catalog-methods">
+      <button wx:for="{{processOptions}}" wx:key="key" class="process-chip {{item.key}} {{processKey===item.key?'active':''}}" data-key="{{item.key}}" bindtap="chooseProcess">{{item.label}}</button>
+    </view>
+  </view>
+</template>
+
+<template name="bean">
+  <view class="bean-info {{folded?'folded':''}}" bindtap="toggleBeanDetails" data-id="{{item.id}}">
+    <view class="bean-head">
+      <text wx:if="{{item.roaster}}" class="bean-roaster">{{item.roaster}}</text>
+      <text class="badge {{item.ageBadge.tone}}">{{item.ageBadge.label}}</text>
+      <text wx:if="{{item.method}}" class="bean-method">{{item.method}}</text>
+      <view wx:if="{{listMode}}" class="bean-chevron" aria-role="button" aria-label="{{folded?'展开豆卡详情':'收起豆卡详情'}}"></view>
+    </view>
+    <view class="bean-name">{{item.title}}</view>
+    <view wx:if="{{!folded && item.origin}}" class="bean-meta bean-origin">{{item.origin}}</view>
+    <view wx:if="{{item.flavors.length}}" class="bean-flavors">
+      <text wx:for="{{item.flavors}}" wx:for-item="flavor" wx:key="*this">{{flavor}}</text>
+    </view>
+    <block wx:if="{{!folded}}">
+      <view wx:if="{{item.story}}" class="bean-story">{{item.story}}</view>
+      <view wx:if="{{item.reason}}" class="bean-story">{{item.reason}}</view>
+      <view wx:if="{{inventory}}" class="bean-meta bean-details">AG {{item.agLabel}}<text wx:if="{{item.storage}}"> · {{item.storage}}</text></view>
+    </block>
+  </view>
+  <view class="bean-stock">
+    <view wx:if="{{item.stock.known}}" class="stock-track"><view class="stock-fill" style="width:{{item.stock.percent}}%"></view></view>
+    <text wx:else class="bean-meta">总克数未填</text>
+    <text class="stock-label">{{item.stock.label}}<text wx:if="{{inventory && operator && item.stock.known}}"> / {{item.totalLabel}}</text></text>
+  </view>
+</template>

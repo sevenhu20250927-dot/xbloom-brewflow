@@ -47,6 +47,38 @@ function matchesSkeleton(target, id, payload) {
   return target === id && count >= min && count <= max
 }
 
+// 只把明确的器材指令转成选型依据。处理法限定词与指令一起读取，
+// 避免把「日晒，使用四段」的后半句误用到水洗豆。
+function equipmentRules(notes, process) {
+  if (!notes) return []
+  const method = (process.includes('水洗') || patterns.washed.test(process.toLowerCase())) ? '水洗' :
+    /日晒|natural/i.test(process) ? '日晒' : /蜜处理|蜜處理|honey/i.test(process) ? '蜜处理' : ''
+  const rules = []
+  for (const kind of ['grinder','dripper']) {
+    const item = notes[kind]
+    if (typeof item?.note !== 'string' || typeof item.name !== 'string') continue
+    const name = item.name.replace(/\s+/g,'').toLowerCase()
+    for (const sentence of item.note.trim().slice(0,500).split(/[。！!；;\n]/)) {
+      if (/[？?]|假设|假如|是否|要不要|能不能|可不可以|除非|(?:如果|若)(?!是?(?:水洗|日晒|蜜处理))/.test(sentence)) continue
+      const clauses = sentence.trim().split(/[，,](?=\s*(?:(?:如果|若)是?|针对|对于)?(?:水洗|日晒|蜜处理))/)
+      for (const part of clauses) {
+        const excerpt = part.trim()
+        let text = excerpt.replace(/\s+/g,'')
+        if (name && text.toLowerCase().startsWith(name)) text = text.slice(name.length).replace(/^[：:，,]/,'')
+        const condition = /^(?:(?:如果|若)是?|针对|对于)?(水洗|日晒|蜜处理)(?:处理)?(?:豆子?)?时?[：:，,]?/.exec(text)
+        if (condition && condition[1] !== method) continue
+        const command = text.slice(condition?.[0].length || 0).replace(/^(?:默认|必须|一律|统一|固定|都)/,'').replace(/段式/,'段')
+        const targets = command.split(/[，,]/).map(skeletonCommand)
+        if (!targets[0] || (!condition && targets.includes(null))) continue
+        for (const target of new Set(targets.filter(Boolean))) {
+          rules.push({source:'equipment:'+kind,title:item.name.slice(0,40)+' · 器材规则',excerpt,target})
+        }
+      }
+    }
+  }
+  return rules
+}
+
 function primarySkeleton(bean, target, process, washed, estimatedWashed) {
   const ag = Number(bean.ag_color)
   if (!Number.isFinite(ag) || ag < 90 || /冰|陈豆|老豆/.test(target) || bean.roast_age_days >= 90) return null
@@ -113,4 +145,4 @@ function verify(decision, result, refs) {
   if (decision.primary === '①') throw Error('水洗 AG 为估值时优先①四段。改用③五段须在理由中引用本杯明确要求或同豆品饮依据，并引用对应来源。请重新拟方。')
   throw Error('本豆优先③五段。改用①四段须在理由中引用本杯明确要求或同豆具体反证，并引用对应来源。请重新拟方。')
 }
-module.exports = {selection,verify,requestedSkeleton,matchesSkeleton}
+module.exports = {selection,verify,requestedSkeleton,matchesSkeleton,equipmentRules}

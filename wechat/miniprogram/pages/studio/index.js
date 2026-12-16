@@ -87,31 +87,52 @@ Page({
   },
   onShow() {
     this.hidden = false
-    this.keepBrewScreenOn(this.data.phase === 'running')
+    this.syncBrewScreen()
     if (this.snapshot && this.data.phase === 'pick' && !this.data.busy) this.reload()
     if (this.data.phase === 'prepare' && !this.data.connected && !this.data.busy) this.autoConnect()
   },
   onHide() {
     this.hidden = true
-    this.keepBrewScreenOn(false)
+    this.syncBrewScreen()
   },
   onUnload() {
     this.closed = true
-    this.keepBrewScreenOn(false)
+    this.syncBrewScreen()
     if (this.active && !this.finishing && this.data.phase === 'running') {
       this.finish('needs_review', '页面关闭，制作结果待人工核对').catch(() => {})
     }
     if (this.attached || this.connecting) ble.disconnect().catch(() => {})
   },
-  keepBrewScreenOn(running) {
-    const keepScreenOn = Boolean(running && !this.hidden && !this.closed)
-    if (keepScreenOn === Boolean(this.screenAwake) || typeof wx.setKeepScreenOn !== 'function') return
-    this.screenAwake = keepScreenOn
-    wx.setKeepScreenOn({keepScreenOn, fail: () => {
-      if (this.screenAwake !== keepScreenOn) return
-      this.screenAwake = !keepScreenOn
-      if (keepScreenOn && !this.closed && !this.hidden) wx.showToast({title:'未能开启屏幕常亮',icon:'none'})
-    }})
+  syncBrewScreen() {
+    if (typeof wx.setKeepScreenOn !== 'function') return
+    const visible = !this.hidden && !this.closed
+    const keepScreenOn = visible && !this.finishing && ['prepare','running'].includes(this.data.phase)
+    const pending = this.screenRequest
+    if (pending) {
+      if (pending.keepScreenOn === keepScreenOn && (visible || !pending.timer)) return
+      clearTimeout(pending.timer)
+    } else if (Boolean(this.screenAwake) === keepScreenOn) return
+
+    // 离开小程序后常亮失效。只认本次成功回执，旧回调不能覆盖切回前台后的申请。
+    this.screenAwake = false
+    const request = this.screenRequest = {keepScreenOn}
+    const apply = attempt => {
+      if (this.screenRequest !== request) return
+      const done = ok => {
+        if (this.screenRequest !== request) return
+        if (!ok && !this.hidden && !this.closed && attempt < 2) {
+          request.timer = setTimeout(() => apply(attempt + 1), 500 * (attempt + 1))
+          return
+        }
+        this.screenRequest = null
+        this.screenAwake = ok && keepScreenOn
+        if (!ok && keepScreenOn) wx.showToast({title:'未能开启屏幕常亮',icon:'none'})
+      }
+      try {
+        wx.setKeepScreenOn({keepScreenOn,success:() => done(true),fail:() => done(false)})
+      } catch (_) { done(false) }
+    }
+    apply(0)
   },
   async reload() {
     const serial = this.reloadSerial = (this.reloadSerial || 0) + 1
@@ -311,6 +332,7 @@ Page({
         draft:recipe,reviewedDose:recipe.payload.doseGrams,modeIndex,gear,gearName:gear ? mills.description(gear) : '',
         plannedSetting:gear ? mills.planned(gear) : '',brewId:null,retryLoad:false,rinse:false,rinseDone:false,
         chartSamples:[],status:'已沿用原配方。请准备这一杯的豆子、滤杯和接液杯。'})
+      this.syncBrewScreen()
     })
     if (this.data.phase === 'prepare') await this.autoConnect()
   },
@@ -425,6 +447,7 @@ Page({
           goal: this.data.goal, parent_id:this.baseRecipe?.id || null })
       this.saveKey = null
       if (!this.closed) this.setData({ phase: 'prepare', reviewedDose:this.recipe.payload.doseGrams, status: '', error: '' })
+      this.syncBrewScreen()
     })
     if (this.data.phase === 'prepare') await this.autoConnect()
   },
@@ -557,7 +580,7 @@ Page({
       if (!canProceed()) { await this.finish('needs_review', '开杯登记期间页面或连接已变化，启动指令未发送。'); return }
       this.setData({ phase: 'running', retryLoad:false, brewId: this.active.id, readings: emptyReadings, result: '',
         status: mode === 'manual' ? '手冲进行中，完成后记录结果。' : '已装载，正在等待机器启动回执。' })
-      this.keepBrewScreenOn(true)
+      this.syncBrewScreen()
       if (mode === 'manual') return
       try {
         await ble.start()
@@ -622,7 +645,7 @@ Page({
   async finish(status, message, machineEnded = false, consumed) {
     if (this.finishing || !this.active) return
     this.finishing = true
-    this.keepBrewScreenOn(false)
+    this.syncBrewScreen()
     const completion = machineEnded ? 'program_ended' : this.active.mode === 'manual' ? 'manual' : 'unconfirmed'
     const fromRecipe = status === 'completed' && consumed === undefined
     const observations = { ...this.previousObs, dripper: this.previousObs?.dripper || this.data.drippers[this.data.dripperIndex]?.name,

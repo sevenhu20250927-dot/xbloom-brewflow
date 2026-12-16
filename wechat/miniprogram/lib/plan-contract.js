@@ -1,4 +1,4 @@
-const {selection,verify,requestedSkeleton,matchesSkeleton} = require('./skeleton-selection')
+const {selection,verify,requestedSkeleton,matchesSkeleton,equipmentRules} = require('./skeleton-selection')
 const {frames} = require('./protocol')
 const {feedbackDecision,agSource} = require('./feedback-decision')
 const {startingPayload,resize,executableWater,adjustOne,sameProgram} = require('./plan-payload')
@@ -146,6 +146,23 @@ function buildPlan(input,edition=baseline) {
   const route=feedbackDecision({cups:useHistory ? compatible : [],bean:card,mode,person_id,
     targetRatio:preference.target_ratio||16,bypassMl:preference.bypass_ml||0,goal:revision ? [goal,revision.note,revision.skeleton==='⑥'?'冰饮':''].filter(Boolean).join('。') : goal})
   if (route.action==='stop') throw Error(route.userMessage||'请先核对此杯品饮和设备记录，再决定是否继续调整。')
+  const enforceCup = !revision && !!previous && ['keep','tune','ratio','retry','switch'].includes(route.action)
+  // 修方沿用审核中的草稿，避免每次微调都重新套用器材默认值。
+  const rules = revision ? [] : equipmentRules(input.equipment_notes,String(card.process||''))
+  let appliedRule = null
+  if (rules.length && !enforceCup && !route.skeleton) {
+    const manual = requestedSkeleton(goal)
+    if (!manual && rules.some(rule=>rule.target!==rules[0].target))
+      throw Error('器材规则指定了不同骨架，请在本杯目标中明确选择，例如「用五段」。')
+    appliedRule = manual ? {source:'request',title:'本杯要求',excerpt:goal,target:manual} : rules[0]
+    // 器材明确指定的骨架替代通用分诊，保留 AG 来源、粉量和机器约束。
+    decision = null
+    route.skeleton = appliedRule.target
+    route.userMessage = appliedRule.title+'「'+appliedRule.excerpt+'」，采用骨架'+route.skeleton+'。'
+  } else if (rules.some(rule=>rule.target!==route.skeleton)) {
+    const reason = enforceCup ? '沿用同豆反馈方案' : '使用专用骨架'+route.skeleton
+    route.userMessage = (route.userMessage || '')+'本杯'+reason+'，未采用与之冲突的器材骨架。'
+  }
   const aged=route.target_ratio===13 && route.bypass_ml===40
   const text=revision?.note || goal
   const explicitRatio=/(?:^|[\s，。])(?:过粉(?:比)?|粉水比)?\s*1\s*[:：]\s*(14|15|16|17)(?![.\d])/.exec(text)
@@ -156,7 +173,7 @@ function buildPlan(input,edition=baseline) {
     check(base.recipe.grandWater===executableWater(base.doseGrams,13) && base.bypassMl===40,
       '这份草稿的水量与当前陈豆方案不同。请重新拟方，核对 1:13 过粉和 40 ml 旁通后再微调。')
   }
-  const toIce=structureRequest==='⑥'
+  const toIce=structureRequest==='⑥' || appliedRule?.target==='⑥'
   const target=toIce ? 10 : aged ? 13 : explicitRatio && (revision || route.action==='new') ? Number(explicitRatio[1]) : revision ? baselineRatio : route.target_ratio
   const useProfileBypass=!revision && route.action==='new' && !aged && route.skeleton!=='⑥'
   if (useProfileBypass) route.bypass_ml=bypassVolume(preference,executableWater(dose,target))
@@ -164,7 +181,6 @@ function buildPlan(input,edition=baseline) {
   if (decision && structureRequest===decision.alternative && !decision.candidates.some(c=>c.source==='request'))
     decision.candidates.push({source:'request',quote:revision.note.trim()})
   const support=decision?.candidates.find(c=>c.source==='request' && (edition.release==='v1.9.9' || structureRequest===decision.alternative))
-  const enforceCup = !revision && !!previous && ['keep','tune','ratio','retry','switch'].includes(route.action)
   const proposed=support?decision.alternative:decision?.primary
   const identity=revision ? structureRequest || revision.skeleton || null :
     enforceCup ? route.skeleton || null : route.skeleton || proposed || '①'
@@ -178,7 +194,7 @@ function buildPlan(input,edition=baseline) {
   }
   // Reduced/raised total water changes only segment volumes. Every other parameter stays paired.
   frames(payload)
-  return {input,history,cups,current,last,previous,preference,card,decision,route,support,identity,payload,enforceCup,structureRequest,rebuildSkeleton,useProfileBypass}
+  return {input,history,cups,current,last,previous,preference,card,decision,route,support,identity,payload,enforceCup,structureRequest,rebuildSkeleton,useProfileBypass,appliedRule}
 }
 
 function prepare(input,edition=baseline) {
@@ -192,12 +208,16 @@ function prepare(input,edition=baseline) {
     if (must && !required.includes(id)) required.push(id)
   }
   const request={bean_id:bean.id,mode,goal,dose_grams:dose,target_person:{id:person_id,name:input.person_name}}
-  if (structureRequest) request.target_skeleton=structureRequest
+  if (structureRequest || plan.appliedRule) request.target_skeleton=structureRequest || plan.appliedRule.target
   if (input.grinder) request.grinder=require('./grinders').checkDialGear(input.grinder)
   if (input.c40) request.c40=pick(input.c40,['axle','clicks'])
   if (last) request.previous_tasted_cup={brew_id:last.brew.id,status:last.brew.status||'unknown',feedback_source:'feedback:'+last.feedback.id,
     recipe_source:last.recipe?'recipe:'+last.recipe.id:null}
   add('request',revision ? '用户本次修订要求' : '本杯要求',revision?.note || goal || '按已登记资料拟方')
+  if (plan.appliedRule) {
+    const {source,title,excerpt}=plan.appliedRule
+    add(source,title,excerpt,true)
+  }
   // Keep both halves of the head pair on the same cup, including an unreviewed most recent brew.
   const headCup=current || last
   if (headCup?.feedback) add('feedback:'+headCup.feedback.id,'本人最近品饮反馈',headCup.feedback,true)
@@ -224,7 +244,7 @@ function prepare(input,edition=baseline) {
     request.equipment_notes[kind] = {name:item.name.slice(0,40),note:item.note.trim().slice(0,500)}
   }
   if (Object.keys(waterPreference).length) add('preference:'+person_id,'本人确认的过粉比和旁通',waterPreference,!previous && !revision)
-  add('yiyi-knowledge','尹壹壹经验库 · '+label(edition),edition.content,!!decision || route.action==='switch')
+  add('yiyi-knowledge','尹壹壹经验库 · '+label(edition),edition.content,!!decision || !!plan.appliedRule || route.action==='switch')
   const {catalog,numbered}=material(sources)
   const requiredNumbers=required.map(key=>catalog.findIndex(x=>x?.source===key))
   const examplePayload=JSON.parse(JSON.stringify(payload))
@@ -257,14 +277,15 @@ function prepare(input,edition=baseline) {
     (input.c40?'c40.axle 和 clicks 是本杯选定的 C40 调节轴和格数。':'')+
     (input.grinder?'grinder.model 和 setting 是本杯选定的磨和刻度。':'')+
     (input.c40 || input.grinder?'仅按本杯刻度拟定注水程序，避免跨型号换算。省略 grinderSize 和 rpm，由程序填写。':'')+
-    (request.equipment_notes?'equipment_notes 是制作人为本杯所选器材写的使用经验，仅供参考。优先满足本次要求、已选刻度、口味设置、反馈判读和设备约束。':'')+
+    (request.equipment_notes?'equipment_notes 与经验库同级。按当前豆卡匹配器材规则，具体规则优先于通用默认，说明采用依据。遵守本杯明确要求、修方范围、专用骨架、反馈判读、已选刻度、水量和设备限制。':'')+
+    (plan.appliedRule?'本杯必须使用骨架'+identity+'，实际注水程序须为'+payload.recipe.pours.length+'段，并引用命中的规则。':'')+
     (recipe_prompt?'personal_recipe_prompt 是本人的长期口味偏好。在本次要求、反馈判读和机器参数允许的范围内参考。':'')+
     instruction+selectionRule+' 本杯过粉水 '+water+' ml，旁通 '+(payload.bypassMl||0)+
     ' ml，段水量合计须一致。仅填正整数 bypassMl 或省略，程序计算 grandWater 及旁通水温。'+
     '\n输出 JSON，字段示例：'+JSON.stringify(example)
   const knowledgeVersion='经验库 '+label(edition)+(edition.offline?'（未连接云端）':'')
   return {messages:[{role:'user',content}],context:{request,catalog,required,knowledgeVersion,decision:applySelection,
-    route,identity,payload,strict,rebuildSkeleton:plan.rebuildSkeleton,guardEstimated:edition.release==='v1.9.9' && card.ag_source!=='measured' && !previous && !revision,revision:revision?.current_payload?revision:null}}
+    route,identity,payload,strict,rebuildSkeleton:plan.rebuildSkeleton,guardEstimated:edition.release==='v1.9.9' && card.ag_source!=='measured' && !previous && !revision && !plan.appliedRule,revision:revision?.current_payload?revision:null}}
 }
 
 function prepareMenu(input) {
@@ -364,6 +385,8 @@ function validate(raw, ctx) {
   }
   frames(payload)
   check(r.payload.doseGrams === q.dose_grams,'粉量与本杯要求不符')
+  if (q.target_skeleton) check(matchesSkeleton(q.target_skeleton,r.skeleton,payload),
+    '本杯要求骨架'+q.target_skeleton+'，实际返回'+(r.skeleton || '未标注骨架')+'、'+payload.recipe.pours.length+'段注水，请重新拟方。')
   const refs = evidence(r.citations,ctx.catalog)
   const used = new Set(refs.map(s=>s.source))
   verify(ctx.decision,r,refs)

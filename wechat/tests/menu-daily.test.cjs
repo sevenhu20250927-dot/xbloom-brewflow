@@ -1,6 +1,6 @@
 const {test} = require('node:test')
 const assert = require('node:assert/strict')
-const {byAge,randomPool,pickRandom,shelfBadge,stockBar,SHELF_DAYS,RANDOM_MAX_AGE} = require('../miniprogram/lib/menu-daily')
+const {byAge,ageBand,ageOptions,matchesBean,beanCard,stockBar,processOptions} = require('../miniprogram/lib/menu-daily')
 
 const DAY = '2026-12-11'
 const dateFor = age => new Date(Date.parse(DAY)-age*86400000).toISOString().slice(0,10)
@@ -21,41 +21,91 @@ test('同豆龄退回烘焙商与豆名排序，且不改原数组',() => {
   assert.deepEqual(ids(rows),['b','a'],'原数组不能被原地排序')
 })
 
-test('随机池排除余量不足与超过 90 天的豆，未知豆龄保留',() => {
-  const rows = [bean('fresh',21),bean('old',RANDOM_MAX_AGE+1),bean('edge',RANDOM_MAX_AGE),
-    bean('unknown',null),bean('empty',10,{remaining_grams:5})]
-  assert.deepEqual(ids(randomPool(rows,DAY)).sort(),['edge','fresh','unknown'])
+test('点单默认单列展示全部在库豆，与豆库共用布局，口味推荐仍可单独进入',t=>{
+  const {Page,wx}=global
+  t.after(()=>{global.Page=Page;global.wx=wx})
+  const cache=new Map()
+  global.wx={getStorageSync:key=>cache.get(key),setStorageSync:(key,value)=>cache.set(key,value),setNavigationBarTitle:()=>{}}
+  let current
+  global.Page=spec=>{current={...spec,data:{...spec.data},setData(values){Object.assign(this.data,values)}}}
+  require('../miniprogram/pages/menu/index')
+  const page=current
+  page.loadMenu=()=>{}
+  page.setData({people:[{id:1,name:'模拟用户'}]})
+  page.onLoad()
+  page.onShow()
+  page.snapshot={preferences:[],orders:[],beans:[
+    ...['a','b','c','d','e'].map(id=>bean(id,10)),bean('used',12,{remaining_grams:0})]}
+  page.renderMenu()
+  assert.equal(page.data.scope,'all')
+  assert.equal(page.data.listMode,true)
+  assert.deepEqual(ids(page.data.cards),['a','b','c','d','e'])
+  const tap=layout=>({currentTarget:{dataset:{layout}}})
+  const card={currentTarget:{dataset:{id:'b'}}}
+  page.toggleBeanDetails(card)
+  assert.equal(page.data.expandedBeanId,'b')
+  page.toggleBeanDetails(card)
+  assert.equal(page.data.expandedBeanId,null)
+  page.setData({query:'豆',processKey:'washed'})
+  page.chooseLayout(tap('grid'))
+  assert.equal(page.data.listMode,false)
+  page.toggleBeanDetails(card)
+  assert.equal(page.data.expandedBeanId,null)
+  assert.equal(page.data.query,'豆')
+  assert.equal(page.data.processKey,'washed')
+  require('../miniprogram/pages/inventory/index')
+  const inventory=current
+  inventory.refresh=async()=>{}
+  inventory.syncBeans=async()=>{}
+  inventory.onShow()
+  inventory.onHide()
+  assert.equal(inventory.data.listMode,false)
+  inventory.chooseLayout(tap('list'))
+  page.onShow()
+  assert.equal(page.data.listMode,true)
+  page.onLoad({scope:'taste'})
+  assert.equal(page.data.scope,'taste')
 })
 
-test('随机不重复抽同一支，只剩一支时允许重复',() => {
-  const rows = [bean('a',10),bean('b',20)]
-  assert.equal(pickRandom(rows,DAY,'a',() => 0).id,'b')
-  assert.equal(pickRandom(rows,DAY,'b',() => 0).id,'a')
-  assert.equal(pickRandom([rows[0]],DAY,'a',() => 0).id,'a')
-  assert.equal(pickRandom([],DAY,null),null)
-  assert.equal(pickRandom([bean('x',200)],DAY,null),null,'全部超龄时返回 null')
+test('复合处理法按特殊筛选，仍可搜完整工艺和产区',()=>{
+  const b = {process:'厌氧日晒',desktop_details:{region:'班莎'}}
+  assert.ok(matchesBean(b,'班莎','special'))
+  assert.ok(matchesBean(b,'日晒','all'))
+  assert.equal(matchesBean(b,'','natural'),false)
 })
 
-test('赏味期 60 天四档：余量、临期、最后一天、已过、豆龄未知',() => {
-  assert.equal(SHELF_DAYS,60)
-  assert.deepEqual(shelfBadge(bean('a',21),DAY),{tone:'fresh',label:'赏味期 · 余 39 天'})
-  assert.deepEqual(shelfBadge(bean('b',50),DAY),{tone:'soon',label:'临期 · 余 10 天'})
-  assert.deepEqual(shelfBadge(bean('c',60),DAY),{tone:'soon',label:'赏味期最后一天'})
-  assert.deepEqual(shelfBadge(bean('d',70),DAY),{tone:'over',label:'已过赏味期 10 天'})
-  assert.deepEqual(shelfBadge(bean('e',null),DAY),{tone:'unknown',label:'豆龄未知'})
+test('其他筛出未匹配和未填写的处理法，保留原工艺名',()=>{
+  assert.ok(processOptions.some(item=>item.key==='other' && item.label==='其他'))
+  const b = {process:'湿刨',roaster:'山谷'}
+  assert.ok(matchesBean(b,'山谷','other'))
+  assert.equal(beanCard(b,DAY).method,'湿刨')
+  assert.ok(matchesBean({},'','other'))
+  for (const process of ['水洗','日晒','蜜处理','厌氧日晒']) {
+    assert.equal(matchesBean({process},'','other'),false)
+  }
 })
 
-test('豆龄未知时胶囊与余量条仍有值，卡片结构不缺块',() => {
-  const b = bean('x',null,{total_grams:null})
-  const shelf = shelfBadge(b,DAY), stock = stockBar(b)
-  assert.equal(shelf.tone,'unknown','未知豆龄也要返回胶囊，不能为 null')
-  assert.ok(shelf.label,'胶囊必须有文案')
+test('豆卡和点单筛选在烘后第 8、46、60 天同步换档',() => {
+  assert.deepEqual(ageOptions.map(item=>item.label),['不限','0–7 天','8–45 天','46–59 天','60 天及以上','豆龄未知'])
+  assert.equal(ageBand(null),ageOptions[5])
+  for (const [age,tone,index] of [[0,'yellow',1],[7,'yellow',1],[8,'green',2],[45,'green',2],
+    [46,'orange',3],[59,'orange',3],[60,'ochre',4],[120,'ochre',4]]) {
+    assert.equal(ageBand(age),ageOptions[index])
+    assert.deepEqual(beanCard(bean('a',age),DAY).ageBadge,{tone,label:'烘后 '+age+' 天'})
+  }
+  for (const date of ['', '2026-02-30', dateFor(-1)]) {
+    assert.deepEqual(beanCard({roast_date:date},DAY).ageBadge,{tone:'unknown',label:'豆龄未知'})
+  }
+})
+
+test('豆龄未知时保留余量文字，各豆龄均有配色',() => {
+  const {ageBadge,stock} = beanCard(bean('x',null,{total_grams:null}),DAY)
+  assert.equal(ageBadge.tone,'unknown')
   assert.equal(stock.label,'余 100 g','余量条文字始终存在')
   assert.equal(stock.known,false,'总克数未知不填进度')
   assert.equal(stock.percent,0,'未知比例必须留空而不是伪造')
-  // 四档 tone 都在 wxss 里有对应样式，避免新增档位漏配色
-  const css = require('node:fs').readFileSync(require('node:path').join(__dirname,'../miniprogram/pages/menu/index.wxss'),'utf8')
-  for (const tone of ['fresh','soon','over','unknown']) {
+  const css = require('node:fs').readFileSync(require('node:path').join(__dirname,'../miniprogram/components/bean-catalog/index.wxss'),'utf8')
+  for (const tone of ['yellow','green','orange','ochre','unknown']) {
     assert.ok(css.includes('.badge.'+tone),'wxss 缺少 .badge.'+tone)
   }
 })
