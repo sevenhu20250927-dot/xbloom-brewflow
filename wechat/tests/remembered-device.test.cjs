@@ -56,13 +56,17 @@ test('常亮从制作准备持续到结束，取消开始仍留在准备页，�
   const machine=ready(0)
   await machine.startCup()
   await machine.stopMachine()
-  assert.deepEqual(switches,[true,false])
   assert.equal(machine.data.result,'needs_review')
+  assert.deepEqual(switches,[true])
+  await machine.finish('failed','已确认中止',false,0)
+  assert.deepEqual(switches,[true,false])
 
   switches.length=0
   const finished=ready(0)
   await finished.startCup()
   finished.onBle({status:'ended',reason:'program_end'})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(finished.data.result,'completed')
   assert.deepEqual(switches,[true,false])
   assert.equal(finished.data.phase,'result')
 
@@ -71,6 +75,120 @@ test('常亮从制作准备持续到结束，取消开始仍留在准备页，�
   await unattended.startCup()
   unattended.onUnload()
   assert.deepEqual(switches,[true,false])
+})
+
+function runningCup() {
+  const switches=[]
+  wx.setKeepScreenOn=({keepScreenOn,success})=>{switches.push(keepScreenOn);success()}
+  const cup=page(studio,{phase:'running',connected:true,orderId:'sim-order'})
+  cup.active={id:'sim',mode:'xbloom',order_id:'sim-order'}
+  cup.recipe=cup.baseRecipe
+  cup.samples=[]
+  cup.events=[]
+  cup.onShow()
+  return {cup,switches}
+}
+
+for (const [reason,message] of [
+  ['no_water','缺水'],['no_beans','缺豆'],['disconnected','蓝牙'],
+  ['no_update','进度'],['start_unconfirmed','启动'],['machine_idle','空闲']
+]) {
+  test('常亮保持到现场核对完成 · '+reason,async t=>{
+    const save=t.mock.method(store,'finishBrew',async ()=>{})
+    const {cup,switches}=runningCup()
+    if (reason==='no_water') cup.onBle({type:'status',status:'no_water',message:'水箱缺水，请补水。'})
+    cup.onBle({type:'status',status:reason==='machine_idle'?'ended':'unconfirmed',reason})
+    cup.onBle({type:'disconnected',message:'连接已断开'})
+    await new Promise(resolve=>setImmediate(resolve))
+    assert.equal(cup.data.result,'needs_review')
+    assert.ok(cup.data.status.includes(message),cup.data.status)
+    assert.equal(save.mock.callCount(),1)
+    assert.equal(save.mock.calls[0].arguments[0].consumption_g,null)
+    assert.deepEqual(switches,[true])
+    cup.onHide()
+    cup.onShow()
+    assert.deepEqual(switches,[true,false,true])
+    await cup.reconcile({currentTarget:{dataset:{status:'completed'}}})
+    assert.equal(cup.data.result,'completed')
+    assert.deepEqual(switches,[true,false,true,false])
+  })
+}
+
+test('常亮覆盖等待保存和重试保存，结束观察后仍需核对',async t=>{
+  const save=t.mock.method(store,'finishBrew',async ()=>{})
+  save.mock.mockImplementationOnce(async ()=>{throw Error('模拟保存失败')})
+  wx.showModal=({success})=>success({confirm:true})
+  const {cup,switches}=runningCup()
+  await cup.endObservation()
+  assert.match(cup.data.error,/模拟保存失败/)
+  assert.deepEqual(switches,[true])
+  cup.onHide()
+  cup.onShow()
+  await cup.retrySave()
+  assert.equal(cup.data.result,'needs_review')
+  assert.deepEqual(switches,[true,false,true])
+  let saved
+  save.mock.mockImplementationOnce(()=>new Promise(resolve=>{saved=resolve}))
+  const writing=cup.finish('completed','已确认')
+  assert.deepEqual(switches,[true,false,true])
+  saved()
+  await writing
+  assert.deepEqual(switches,[true,false,true,false])
+})
+
+test('常亮在完成记录重试成功后释放，后台收到结果不点亮',async t=>{
+  const save=t.mock.method(store,'finishBrew',async ()=>{})
+  save.mock.mockImplementationOnce(async ()=>{throw Error('模拟保存超时')})
+  const {cup,switches}=runningCup()
+  cup.onBle({type:'status',status:'ended',reason:'program_end'})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.match(cup.data.error,/模拟保存超时/)
+  assert.deepEqual(switches,[true])
+  await cup.retrySave()
+  assert.equal(cup.data.result,'completed')
+  assert.equal(save.mock.calls[0].arguments[0],save.mock.calls[1].arguments[0])
+  assert.deepEqual(switches,[true,false])
+
+  const background=runningCup()
+  background.cup.onHide()
+  background.cup.onBle({type:'disconnected'})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(background.switches,[true,false])
+  assert.equal(background.cup.data.result,'needs_review')
+  background.cup.onShow()
+  background.cup.onUnload()
+  assert.deepEqual(background.switches,[true,false,true,false])
+})
+
+test('常亮随待核对记录恢复，已结算失败单保持关闭',async t=>{
+  const switches=[]
+  wx.setKeepScreenOn=({keepScreenOn,success})=>{switches.push(keepScreenOn);success()}
+  t.mock.method(store,'brewDetail',async ({id})=>({id,status:id,order_id:'order',recipe_id:1}))
+  for (const id of ['brewing','needs_review','failed']) {
+    const cup=page(studio,{phase:'pick'})
+    cup.snapshot={orders:[{id:'order',status:'failed',brew_id:'failed'}],recipes:[cup.baseRecipe],beans:[]}
+    await cup.recoverBrew(id)
+    assert.equal(cup.data.result,id==='failed'?'failed':'needs_review')
+    cup.onUnload()
+  }
+  assert.deepEqual(switches,[true,false,true,false])
+})
+
+test('常亮申请没有回调时有限重试，迟到回调不覆盖重试结果',t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const calls=[]
+  wx.setKeepScreenOn=options=>calls.push(options)
+  const cup=page(studio,{phase:'prepare',connected:true})
+  cup.onShow()
+  t.mock.timers.tick(3000)
+  t.mock.timers.tick(500)
+  calls[1].success()
+  calls[0].fail()
+  t.mock.timers.tick(5000)
+  assert.equal(cup.screenAwake,true)
+  cup.onUnload()
+  calls[2].success()
+  assert.deepEqual(calls.map(c=>c.keepScreenOn),[true,true,false])
 })
 
 test('常亮覆盖接受配方、润纸和放粉等待，按原配方重试也重新开启',async t=>{

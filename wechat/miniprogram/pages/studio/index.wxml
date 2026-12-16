@@ -158,8 +158,8 @@
     <view class="finish-links"><button class="quiet" bindtap="viewRecord">查看本杯记录</button><button class="quiet" bindtap="another">返回制作台</button></view>
   </view>
   <view wx:elif="{{phase === 'result'}}" class="panel">
-    <view class="heading">{{result === 'voided' ? '订单已作废' : result === 'failed' ? '制作失败' : result === 'needs_review' ? '请核对本杯结果' : '保存本杯记录'}}</view>
-    <view wx:if="{{status}}" class="notice">{{status}}</view>
+    <view class="heading">{{result === 'voided' ? '订单已作废' : result === 'failed' ? '制作失败' : result === 'needs_review' ? '请核对本杯结果' : error ? '保存结果待确认' : '保存本杯记录'}}</view>
+    <view wx:if="{{status}}" class="notice {{result === 'needs_review' ? 'error' : ''}}">{{status}}</view>
     <button wx:if="{{!result && error}}" disabled="{{!!busy}}" bindtap="retrySave">重试保存本杯结果</button>
     <block wx:if="{{result === 'needs_review'}}">
       <button class="main" data-status="completed" bindtap="reconcile" disabled="{{!!busy}}">确认完成{{reviewedDose ? ' · 耗豆 ' + reviewedDose + ' g' : '并登记耗豆'}}</button>

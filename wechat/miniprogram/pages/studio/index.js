@@ -23,6 +23,14 @@ const errorText = err => err && (err.message || err.errMsg) || String(err)
 const lines = items => (items || []).map(item => typeof item === 'string' ? item : [item.title, item.excerpt].filter(Boolean).join(' · '))
 const clock = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0')
 const emptyReadings = { elapsed: '0:00', cupG: '—', waterMl: '—', flow: '—', pourStage: '—' }
+const reviewMessages = {
+  no_water:'水箱缺水。请查看机器面板，核对本杯冲煮进度和用豆量。',
+  no_beans:'机器报缺豆。请检查豆仓，核对本杯实际用豆量。',
+  disconnected:'蓝牙已断开，机器可能仍在运行。请查看机器面板。',
+  no_update:'长时间没有收到有效冲煮进度。请查看机器面板，确认本杯是否结束。',
+  start_unconfirmed:'未能确认机器是否已启动。请查看机器面板，避免重复启动。',
+  machine_idle:'机器已回到空闲，结束原因待现场核对。',
+}
 function tuneView(payload) {
   const temps = payload.recipe.pours.map(p => p.temperature)
   const uniform = temps.every(t => t === temps[0])
@@ -106,28 +114,36 @@ Page({
   syncBrewScreen() {
     if (typeof wx.setKeepScreenOn !== 'function') return
     const visible = !this.hidden && !this.closed
-    const keepScreenOn = visible && !this.finishing && ['prepare','running'].includes(this.data.phase)
+    const {phase,result} = this.data
+    // 设备停止上报后，制作人可能还在核对现场或重试保存。
+    const unresolved = phase === 'result' && (result === 'needs_review' || !!this.pendingFinish)
+    const keepScreenOn = visible && (phase === 'prepare' || phase === 'running' || unresolved)
     const pending = this.screenRequest
     if (pending) {
       if (pending.keepScreenOn === keepScreenOn && (visible || !pending.timer)) return
       clearTimeout(pending.timer)
-    } else if (Boolean(this.screenAwake) === keepScreenOn) return
+    } else if (this.screenAwake === keepScreenOn || (this.screenAwake === undefined && !keepScreenOn)) return
 
     // 离开小程序后常亮失效。只认本次成功回执，旧回调不能覆盖切回前台后的申请。
     this.screenAwake = false
     const request = this.screenRequest = {keepScreenOn}
     const apply = attempt => {
       if (this.screenRequest !== request) return
+      let settled = false
       const done = ok => {
-        if (this.screenRequest !== request) return
+        if (settled || this.screenRequest !== request) return
+        settled = true
+        clearTimeout(request.timer)
         if (!ok && !this.hidden && !this.closed && attempt < 2) {
           request.timer = setTimeout(() => apply(attempt + 1), 500 * (attempt + 1))
           return
         }
         this.screenRequest = null
-        this.screenAwake = ok && keepScreenOn
+        this.screenAwake = ok ? keepScreenOn : null
         if (!ok && keepScreenOn) wx.showToast({title:'未能开启屏幕常亮',icon:'none'})
       }
+      // 微信未回调时也要结束本次等待，否则后续常亮申请会一直被 pending 拦住。
+      if (visible) request.timer = setTimeout(() => done(false), 3000)
       try {
         wx.setKeepScreenOn({keepScreenOn,success:() => done(true),fail:() => done(false)})
       } catch (_) { done(false) }
@@ -303,6 +319,7 @@ Page({
         beanTitle: get(this.snapshot.beans, brew.bean_id)?.name || '本杯记录',
         dripperIndex: Math.max(0, this.data.drippers.findIndex(row=>row.name===obs.dripper)),
         status: obs.note || '请现场确认机器已停止，并核对本杯结果和实际用豆量。' })
+      this.syncBrewScreen()
     })
   },
   async prepareFailedRetry() {
@@ -638,14 +655,13 @@ Page({
     if (!this.cancelling && (event.status === 'ended' || event.status === 'unconfirmed' || event.type === 'disconnected')) {
       const programEnded = event.status === 'ended' && event.reason === 'program_end'
       const message = programEnded ? '收到机器程序结束信号。按审核配方 ' + this.recipe.payload.doseGrams + ' g 记录耗豆。' :
-        event.reason === 'machine_idle' ? '机器已回到空闲，结束原因待现场核对。' : this.deviceError || event.message || event.reason || '连接中断'
+        reviewMessages[event.reason || event.type] || this.deviceError || event.message || event.reason || '连接中断'
       this.finish(programEnded ? 'completed' : 'needs_review', message, programEnded).catch(() => {})
     }
   },
   async finish(status, message, machineEnded = false, consumed) {
     if (this.finishing || !this.active) return
     this.finishing = true
-    this.syncBrewScreen()
     const completion = machineEnded ? 'program_ended' : this.active.mode === 'manual' ? 'manual' : 'unconfirmed'
     const fromRecipe = status === 'completed' && consumed === undefined
     const observations = { ...this.previousObs, dripper: this.previousObs?.dripper || this.data.drippers[this.data.dripperIndex]?.name,
@@ -674,6 +690,8 @@ Page({
     } catch (err) {
       if (!this.closed) this.setData({ error: errorText(err) })
       throw err
+    } finally {
+      this.syncBrewScreen()
     }
   },
   retrySave() {
