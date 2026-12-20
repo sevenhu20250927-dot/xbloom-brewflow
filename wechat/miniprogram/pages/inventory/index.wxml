@@ -21,8 +21,9 @@
       <label class="label">总克数 / g<input class="field" type="digit" data-field="total_grams" value="{{form.total_grams}}" bindinput="update"/></label>
       <label class="label">剩余克数 / g<input class="field" type="digit" data-field="remaining_grams" value="{{form.remaining_grams}}" bindinput="update"/></label>
       <label class="label">采购总价 / 元<input class="field" type="digit" data-field="price_total" value="{{form.price_total}}" bindinput="update"/></label>
-      <label class="label">AG 色值<input class="field" type="digit" data-field="ag_color" placeholder="未提供时暂估 90" value="{{form.ag_color}}" bindinput="update"/></label>
+      <label class="label">AG 色值<input class="field" type="digit" data-field="ag_color" placeholder="未提供可留空" value="{{form.ag_color}}" bindinput="update"/></label>
     </view>
+    <label wx:if="{{form.ag_color && !form.ag_estimated}}" class="row">AG 来自烘焙商明确标注<switch checked="{{form.ag_label}}" data-field="ag_label" bindchange="update"/></label>
     <label wx:if="{{form.ag_color}}" class="row">AG 为估值或来源待核实<switch color="#49666b" checked="{{form.ag_estimated}}" data-field="ag_estimated" bindchange="update"/></label>
     <view class="actions"><button class="primary" disabled="{{busy}}" loading="{{busy}}" bindtap="save">保存豆卡</button><button disabled="{{busy}}" bindtap="close">返回</button></view>
   </view>

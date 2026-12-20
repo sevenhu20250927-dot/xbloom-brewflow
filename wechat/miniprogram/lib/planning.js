@@ -7,7 +7,7 @@ const personal = require('./personal-deepseek')
 const contract = require('./plan-contract')
 const {requestedSkeleton,matchesSkeleton} = require('./skeleton-selection')
 const {bypassVolume} = require('./bypass-preference')
-const beanFields = ['id','name','roaster','origin','process','flavor','roast_date','variety','roast_level','ag_color','ag_estimated','ag_source','storage_state']
+const beanFields = ['id','name','roaster','origin','process','brew_notes','ag_basis','flavor','roast_date','variety','roast_level','ag_color','ag_estimated','ag_source','storage_state']
 async function personalResult(input) {
   const edition = input.task === 'recommendation' ? undefined : await require('./published-knowledge').forPlanning()
   const {messages,context} = contract.prepare(input,edition)
@@ -96,26 +96,28 @@ function rule(input) {
     } else adjustmentNotice=adjustOne(payload,{axis,delta},mode) || ''
   }
   frames(draft)
-  const message=[route.userMessage,adjustmentNotice,
+  const message=[!revision && !enforceCup && plan.decision?.reason,route.userMessage,adjustmentNotice,
     finesObservation ? '已记下「'+target+'」。本杯沿用选定刻度 '+mills.planned(input.grinder || input.c40)+'，按基础方案注水。' : '',
     '过粉水 '+draft.recipe.grandWater+' ml，旁通 '+(draft.bypassMl||0)+' ml。'].filter(Boolean)
-  return {title:bean.name+' · '+(target||'本杯配方'),mode,goal,payload:draft,
+  return {title:bean.name+' · '+(route.action==='tune' && route.axis==='tail_temperature' && route.delta<0 ? (identity||'')+'四段 · 尾段降温' : target||'本杯配方'),mode,goal,payload:draft,
     ...(identity?{skeleton:identity}:{}),reason_code:route.reason_code,rationale:message,
-    risks:[plan.card.ag_source!=='measured'?'AG 未实测，继续以本杯品饮核对。':'请按本杯品饮复核。'],
+    risks:[plan.card.ag_estimated?'AG 缺失或为估值，继续以本杯品饮核对。':'请按本杯品饮复核。'],
     evidence:plan.appliedRule ? [plan.appliedRule] : [],source:'本地规则'}
 }
 async function plan(options) {
   const {bean,dose,mode,goal,state,person_id,currentDraft,note} = options
   const pref=contract.personalPreference(state.preferences.find(p=>String(p.person_id)===String(person_id)),person_id,options.useAI)
   const input = {bean,dose,mode,goal,person_id,person_name:(state.people.find(p=>p.id===person_id)||{}).name,
-    ...(options.c40 ? {c40:project(options.c40,['axle','clicks'])}:{}),
-    ...(options.grinder ? {grinder:mills.checkDialGear(options.grinder)} : {}),
+    ...(options.c40 ? {c40:project(options.c40,['axle','clicks','grinder_id'])}:{}),
+    ...(options.grinder ? {grinder:{...mills.checkDialGear(options.grinder),grinder_id:options.grinder.grinder_id}} : {}),
     ...contract.planningHistory(bean.id,person_id,state,options.c40 || options.grinder),preference:{...pref,person_id},
     revision:currentDraft ? {current_payload:currentDraft.payload,skeleton:currentDraft.skeleton,note} : null}
   const gear = options.grinder || options.c40
   const grinder = gear ? (state.grinders || []).find(row=>row.id===gear.grinder_id)
     : mode==='xbloom' ? state.internalGrinder : null
   const dripper = dripperList(state.drippers).find(row=>row.id===options.dripperId)
+  if (dripper) input.dripper=dripper.name
+  if (options.filter) input.filter=options.filter
   const notes = {}
   for (const [kind,row] of [['grinder',grinder],['dripper',dripper]]) {
     if (row && !row.archived && row.recipe_prompt?.trim()) notes[kind] = {name:row.name, note:row.recipe_prompt.trim()}

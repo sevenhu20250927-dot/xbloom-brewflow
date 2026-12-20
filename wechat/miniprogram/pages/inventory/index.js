@@ -8,13 +8,14 @@ const textFields = [
   {key:'roaster',label:'烘焙商'}, {key:'name',label:'豆名',required:true},
   {key:'origin',label:'产地'}, {key:'variety',label:'品种'}, {key:'process',label:'处理法'},
   {key:'roast_level',label:'烘焙度'}, {key:'storage_state',label:'保存方式'},
-  {key:'flavor',label:'风味描述'}
+  {key:'flavor',label:'风味描述'}, {key:'brew_notes',label:'同批冲煮依据（选填）'},
+  {key:'ag_basis',label:'AG 色标、整豆或粉色、估值依据（选填）'}
 ]
 const labels = {total_grams:'总克数',remaining_grams:'剩余克数',price_total:'采购总价',ag_color:'AG 色值'}
 const cardFields = ['id',...textFields.map(f => f.key),...Object.keys(labels),'ag_estimated','ag_source','roast_date']
 function asForm(bean = {}) {
   const source = agSource(bean)
-  const f = {ag_estimated:source !== 'measured'}
+  const f = {ag_estimated:!['measured','label'].includes(source),ag_label:source==='label'}
   for (const k of cardFields) {
     if (k === 'id' || k === 'ag_estimated' || k === 'ag_source') continue
     f[k] = bean[k] == null || (k === 'ag_color' && source === 'missing') ? '' : String(bean[k])
@@ -37,7 +38,7 @@ function checked(form, allowUnknownTotal) {
   if (data.total_grams != null && data.remaining_grams > data.total_grams) throw Error('剩余克数不能大于总克数')
   if (data.ag_color > 150) throw Error('AG 色值超出范围')
   data.ag_estimated = !form.ag_color.trim() || form.ag_estimated
-  data.ag_source = form.ag_color.trim() ? (data.ag_estimated ? 'estimated' : 'measured') : 'missing'
+  data.ag_source = form.ag_color.trim() ? (data.ag_estimated ? 'estimated' : form.ag_label ? 'label' : 'measured') : 'missing'
   data.roast_date = form.roast_date || ''
   return data
 }
@@ -95,7 +96,7 @@ Page({
     const sorted = byAge(rows,day,this.data.sortOrder)
     this.setData({consumedCount,stockCount:beans.length-consumedCount,summary:stockSummary(rows),
       beanList:sorted.map(b => ({...beanCard(b,day),storage:b.storage_state,remaining_grams:b.remaining_grams,
-        agLabel:agSource(b) === 'missing' ? '未提供（拟方暂估 90）' : b.ag_color + (agSource(b) === 'measured' ? '（实测）' : '（估值或待核实）'),
+        agLabel:agSource(b) === 'missing' ? '未提供' : b.ag_color + (agSource(b) === 'measured' ? '（实测）' : agSource(b)==='label' ? '（袋标）' : '（估值或待核实）'),
         totalLabel:b.total_grams == null ? '未知' : b.total_grams + ' g'}))})
   },
   chooseLayout,toggleBeanDetails,

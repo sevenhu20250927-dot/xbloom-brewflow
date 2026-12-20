@@ -317,7 +317,7 @@ Page({
       this.previousObs = obs
       this.setData({ phase: 'result', result: failedOrder ? 'failed' : 'needs_review', failedOrder, resultGrams:brew.consumption_g ?? null, brewId: brew.id, reviewedDose:this.recipe?.payload?.doseGrams || null,
         beanTitle: get(this.snapshot.beans, brew.bean_id)?.name || '本杯记录',
-        dripperIndex: Math.max(0, this.data.drippers.findIndex(row=>row.name===obs.dripper)),
+        filter:obs.filter || '', dripperIndex: Math.max(0, this.data.drippers.findIndex(row=>row.name===obs.dripper)),
         status: obs.note || '请现场确认机器已停止，并核对本杯结果和实际用豆量。' })
       this.syncBrewScreen()
     })
@@ -380,6 +380,7 @@ Page({
         reasons:lines(chosen.rationale),risks:lines(chosen.risks),evidence:lines(chosen.evidence),evidenceOpen:false,note:'',targetSkeleton:'' })
     })
   },
+  setFilter(e) { this.setData({ filter: e.detail.value }) },
   setGoal(e) { this.setData({ goal: e.detail.value }) },
   setNote(e) {
     const note = e.detail.value
@@ -421,7 +422,7 @@ Page({
       const currentDraft = this.data.phase === 'review' ? this.data.draft : null
       const note = this.data.note.trim()
       if (currentDraft && !note) throw Error('请写下希望调整的参数或口味。')
-      const draft = await plan({ bean, dose, dripperId:this.data.drippers[this.data.dripperIndex]?.id, mode: modes[this.data.modeIndex].id, goal: this.data.goal.trim(),
+      const draft = await plan({ bean, dose, filter:(this.data.filter||'').trim(), dripperId:this.data.drippers[this.data.dripperIndex]?.id, mode: modes[this.data.modeIndex].id, goal: this.data.goal.trim(),
         ...(this.data.gear ? (this.data.gear.model ? {grinder:this.data.gear} : {c40:this.data.gear}) : {}),
         state, person_id:order.person_id,
         currentDraft, note, useAI: this.data.useAI })
@@ -664,7 +665,7 @@ Page({
     this.finishing = true
     const completion = machineEnded ? 'program_ended' : this.active.mode === 'manual' ? 'manual' : 'unconfirmed'
     const fromRecipe = status === 'completed' && consumed === undefined
-    const observations = { ...this.previousObs, dripper: this.previousObs?.dripper || this.data.drippers[this.data.dripperIndex]?.name,
+    const observations = { ...this.previousObs, filter:this.previousObs?.filter || (this.data.filter||'').trim(), dripper: this.previousObs?.dripper || this.data.drippers[this.data.dripperIndex]?.name,
       consumption_source: fromRecipe ? 'reviewed_recipe_dose' : consumed == null ? 'unknown' : 'operator_report',
       machine_completion: this.previousObs?.machine_completion || completion,
       note: message, elapsed_s: this.samples.length ? this.samples[this.samples.length - 1].elapsedS : null,

@@ -47,14 +47,14 @@ exports.main = async event => {
   })
 }
 
-const editable = new Set(['name','roaster','origin','process','variety','roast_date','storage_state','flavor','roast_level','ag_color','ag_estimated','ag_source','remaining_grams','total_grams','price_total','desktop_details'])
+const editable = new Set(['name','roaster','origin','process','variety','roast_date','storage_state','brew_notes','ag_basis','flavor','roast_level','ag_color','ag_estimated','ag_source','remaining_grams','total_grams','price_total','desktop_details'])
 // Older clients send only the number and estimate flag. Preserve explicit provenance
 // across unrelated edits; refresh it when an older client changes the AG reading.
 function syncAgSource(bean,previous,changed) {
   if (changed.ag_source !== undefined) {
-    if (!['measured','estimated','missing'].includes(changed.ag_source)) throw Error('AG 来源无效')
+    if (!['measured','label','estimated','missing'].includes(changed.ag_source)) throw Error('AG 来源无效')
     if (changed.ag_source !== 'missing' && !Number.isFinite(bean.ag_color)) throw Error('请填写 AG 数值')
-    bean.ag_estimated = changed.ag_source !== 'measured'
+    bean.ag_estimated = !['measured','label'].includes(changed.ag_source)
   } else if (previous?.ag_source) {
     if (same(bean.ag_color,previous.ag_color) && same(bean.ag_estimated,previous.ag_estimated)) bean.ag_source = previous.ag_source
     else bean.ag_source = !Number.isFinite(bean.ag_color) ? 'missing' : bean.ag_estimated === false ? 'measured' : 'estimated'

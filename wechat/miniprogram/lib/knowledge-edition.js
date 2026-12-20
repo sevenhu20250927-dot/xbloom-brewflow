@@ -1,5 +1,5 @@
 const original = require('./brew-knowledge')
-const baseline = {release:'v1.9.9',revision:0,content:original,editor:''}
+const baseline = {release:'v2.0.0',revision:0,content:original,editor:''}
 
 function label(edition) {
   return (edition.release || 'v1.9.4') + (edition.revision ? ' · 修订 '+edition.revision : ' 原版')

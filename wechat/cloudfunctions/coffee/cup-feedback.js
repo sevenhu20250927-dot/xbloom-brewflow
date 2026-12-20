@@ -5,12 +5,14 @@ const choices = {
   defects:{sour:'酸',thin:'薄',bitter:'苦',astringent:'涩',muddy:'杂'},
   positive:{sweet:'甜',clean:'干净',body:'醇厚',finish:'回甘'},
   improvement:{better:'有改善',same:'差不多',worse:'更明显'},
+  drainage:{clear:'排水顺畅',slow:'积水或滞流'},
+  cooling:{weak:'中低温仍弱、甜感不足',better:'放凉后更好喝',worse:'放凉后更苦'},
   direction:{more:'想多萃一点',less:'想少萃一点'}
 }
 const scenarios = {
   sour:{sharp:'又尖又刺，舌侧发麻',nosweet:'只有酸没有甜，后面空落落',green:'像青草、生豆，冲鼻子'},
-  thin:{all:'从第一口到尾都是水',tail:'前面有味道，越喝越水',empty:'不水，但空、没东西'},
-  bitter:{burnt:'一入口就焦苦，有烟熏味',rising:'越喝越苦，舌根发苦',late:'喝完才苦，凉了更苦',woody:'像木头、纸板、泡久了的茶'},
+  thin:{all:'从第一口到尾都是水',tail:'前面有味道，越喝越水',empty:'不水，但空、没东西',finish:'前中段好，吞咽后余韵短'},
+  bitter:{burnt:'一入口就焦苦，有烟熏味',rising:'越喝越苦，舌根发苦',late:'喝完才苦，凉了更苦（旧记录）',finish:'前中段好，喝完才苦',cool:'放凉后变苦，位置不确定',woody:'像木头、纸板、泡久了的茶'},
   astringent:{tight:'入口就发紧，舌面收',dry:'喝完才干，想喝水',gritty:'有粉感、颗粒感'},
   muddy:{murky:'口感浑浊，余韵拖沓不干净',off:'有杂味、闷味，说不清是什么',stale:'尾段发杂，越喝越不干净'}
 }
@@ -48,6 +50,11 @@ function validateFeedback(input) {
   if (input.improvement != null && input.improvement !== '') {
     check(verdict === 'ok' && has(choices.improvement,input.improvement),'请选择与上杯比较的感受')
     fields.improvement = input.improvement
+  }
+  for (const field of ['drainage','cooling']) {
+    if (!input[field]) continue
+    check(has(choices[field],input[field]),'请核对排水和冷热表现')
+    fields[field]=input[field]
   }
   return fields
 }

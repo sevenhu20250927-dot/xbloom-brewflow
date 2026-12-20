@@ -236,7 +236,7 @@ async function apply(db, action, p, viewer) {
     const ag = agProvided ? number(a.ag_color, 'AG 色值', 150) : 90
     const receivedSource = p.ag_source !== undefined
     if (receivedSource) {
-      check(['measured','estimated','missing'].includes(p.ag_source),'AG 来源无效')
+      check(['measured','label','estimated','missing'].includes(p.ag_source),'AG 来源无效')
       check(p.ag_source === 'missing' || agProvided,'请填写确认的 AG 色值')
     }
     const sameValue = prev && Number(prev.ag_color) === ag && agProvided
@@ -248,8 +248,8 @@ async function apply(db, action, p, viewer) {
       else source = a.ag_estimated === false ? 'measured' : 'estimated'
     }
     const bean = {...(prev || {}), id: prev ? prev.id : externalId || db.newId(), name, total_grams: total, remaining_grams: remaining,
-      ag_color: source === 'missing' ? 90 : ag, ag_estimated: source !== 'measured', ag_source:source, created_at: prev ? prev.created_at : now, updated_at: now}
-    for (const k of ['roaster','origin','process','flavor','roast_date','variety','roast_level','storage_state']) bean[k] = text(a[k], 1200)
+      ag_color: source === 'missing' ? 90 : ag, ag_estimated: !['measured','label'].includes(source), ag_source:source, created_at: prev ? prev.created_at : now, updated_at: now}
+    for (const k of ['roaster','origin','process','brew_notes','ag_basis','flavor','roast_date','variety','roast_level','storage_state']) bean[k] = text(a[k], 1200)
     if (a.price_total != null && a.price_total !== '') bean.price_total = number(a.price_total, '总价')
     return db.put('beans',bean)
   }

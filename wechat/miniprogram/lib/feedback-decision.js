@@ -1,10 +1,10 @@
 // Cup-to-cup decisions use the reviewed payload that was actually brewed.
 // The caller supplies linked cups for one taster, newest brew first.
-const words = require('./selection-data')
+const {sensory,methodOf} = require('./skeleton-selection')
 const {choices} = require('./cup-feedback')
 const skeletons = ['①','②','③','④','⑤','⑥','⑦']
 const defectOrder = ['sour','thin','bitter','astringent','muddy']
-const validSource = new Set(['measured','estimated','missing'])
+const validSource = new Set(['measured','label','estimated','missing'])
 const flow = (n) => Math.round(n * 100) / 100
 
 function agSource(bean) {
@@ -92,17 +92,11 @@ function curveSnapshot(obs = {}, payload) {
 function structure(bean,goal) {
   const age = (Number.isFinite(bean.roast_age_days) && bean.roast_age_days >= 90) || /陈豆方案|老豆方案/.test(goal)
   if (/冰冲|冰饮|冰咖啡|冰手冲|冰滤|iced/i.test(goal)) return {fixed:'⑥',aged:false}
-  const flavor = [bean.flavor,bean.notes].filter(Boolean).join(' ')
-  const process = String(bean.process || '').toLowerCase()
-  const washed = /水洗|washed/i.test(process)
-  const keep = washed && /浸渍|cm|co[2₂]|静置|樱桃|maceration|二氧化碳/.test(process)
-  const ferment = words.HEAVY_FERMENT_MARK.some(k=>process.includes(k)) || /anaerobic|ferment|yeast|co₂|maceration/.test(process)
-  const strong = words.VETO_STRONG.filter(k=>flavor.includes(k)).length
-  const soft = words.VETO_SOFT.some(k=>flavor.includes(k))
   const darkRoast = /^(?:中(?:深)?烘(?:焙)?|深烘(?:焙)?|medium(?:[ -]dark)?|dark)(?: roast)?$/i.test(String(bean.roast_level || '').trim())
-  if ((agSource(bean) === 'measured' && Number(bean.ag_color) < 75) || darkRoast) return {fixed:'⑦',aged:age}
-  if (strong >= 2 || (ferment && (strong > 0 || (!keep && soft)))) return {fixed:'⑤',aged:age}
-  return {fixed:keep || age ? '①' : null,aged:age}
+  if ((['measured','label'].includes(agSource(bean)) && Number(bean.ag_color) < 75) || darkRoast) return {fixed:'⑦',aged:age}
+  const highNatural=methodOf(bean)==='日晒' && ['measured','label'].includes(agSource(bean)) && bean.ag_color>=95
+  if (!highNatural && sensory(bean).body) return {fixed:'⑤',aged:age}
+  return {fixed:age ? '①' : null,aged:age}
 }
 
 function defectKey(f) {
@@ -121,25 +115,6 @@ function baselineRatio(recipe) {
   return p.recipe.grandWater / p.doseGrams
 }
 
-const single = {
-  sour:{sharp:['grind',-1],nosweet:['temperature',2],green:['temperature',2]},
-  thin:{all:['grind',-1],tail:['distribution',5],empty:['temperature',2]},
-  bitter:{burnt:['temperature',-2],rising:['grind',2],late:['tail_flow',-0.1]},
-  astringent:{tight:['agitation',0],dry:['grind',2],gritty:['rpm',-10]},
-  muddy:{murky:['grind',2],off:['temperature',-1],stale:['grind',2]}
-}
-const pairs = {
-  'sour+thin':['grind',-1], 'bitter+astringent':['grind',2],
-  'sour+bitter':['distribution',5], 'thin+bitter':['temperature',-2],
-  'thin+astringent':['grind',1], 'sour+astringent':['rpm',-10]
-}
-const grindFirst = ['thin+astringent','sour+astringent']
-function route(key) {
-  if (!key || grindFirst.includes(key)) return null
-  if (['sour','thin','sour+thin'].includes(key)) return '③'
-  if (['bitter','astringent','muddy','bitter+astringent','sour+bitter','thin+bitter'].includes(key)) return '②'
-  return null
-}
 function summary(cups) {
   const eligible = cups.filter(c=>c.brew.status === 'completed' && ['good','ok','bad'].includes(c.feedback?.verdict) && !snapshot(c)?.flags?.length)
   if (eligible.length < 3) return null
@@ -184,27 +159,37 @@ function feedbackDecision({cups = [],bean,mode,person_id,targetRatio,bypassMl = 
   if (cup.brew.status !== 'completed' || !cup.recipe?.payload) return done('new','no_confirmed_recipe')
   const nowCurve = snapshot(cup)
   const priorCurve = snapshot(prior)
-  if (f?.verdict === 'bad' && nowCurve?.flags?.length) {
+  if (nowCurve?.flags?.length) {
     return done('retry','abnormal_brew',{userMessage:'上一杯有设备或曲线异常，建议按原方复核后再评价。'})
   }
-  if (fixed && current && fixed !== current) {
+  if (fixed && fixed!=='⑤' && current && fixed !== current) {
     return done('switch','required_structure',{skeleton:fixed,reset_anchor:true})
   }
   if (aged && (baseRatio !== 13 || baseBypass !== 40)) return done('ratio','aged_water_structure',{axis:'water'})
   if (!f?.verdict) return done('keep',f ? 'legacy_feedback' : 'no_feedback')
   if (!['just','strong','weak'].includes(f.concentration)) return done('keep','incomplete_feedback')
+  const note=String(f.note || f.text || '').split(/[，,。；;\n]/).filter(x=>!/没有|并非|不曾|如果|无(?:苦|涩|尾|堵|滞)/.test(x)).join('，')
+  const whole=/全杯|整杯|从头到尾|入口就|贯穿/.test(note)
+  const finish=/尾苦|尾杂|[尾后]段[^，]*[苦杂]|余韵[^，]*[苦杂]|(?:吞咽后|喝完|收尾)[^，]*苦/.test(note)
   if (f.concentration !== 'just') {
     if (aged || result.skeleton === '⑥') return done('stop','dedicated_water_structure',{userMessage:'本杯使用专用水量结构，请先核对过粉水与稀释量。'})
     if (!baseRatio) return done('stop','missing_water_baseline',{userMessage:'上一杯缺少可核对的过粉水量。'})
     const delta = f.concentration === 'strong' ? 1 : -1
     const target = baseRatio + delta
     if (target < 14 || target > 17) return done('stop','ratio_limit',{userMessage:'已经到达常规过粉比边界，请人工核对浓度。'})
-    return done('ratio','concentration_'+f.concentration,{axis:'water',delta,target_ratio:target,
-      userMessage:'上杯'+choices.concentration[f.concentration]+'，过粉比从 1:'+baseRatio+' 调为 1:'+target+'，沿用其余冲煮参数。'})
+    const slightTailBitter = f.concentration==='strong' && f.verdict==='ok' && !fixed && !whole &&
+      defectKey(f)==='bitter' && ['rising','finish','other'].includes(f.defect_detail?.bitter) &&
+      (finish || /喝到后面[^，]*苦|后半[^，]*苦/.test(note) || f.defect_detail?.bitter==='finish')
+    const pours=cup.recipe.payload.recipe.pours
+    const companion=slightTailBitter && pours.length>=4 && pours.slice(-2).some(p=>p.temperature>40 && p.temperature<=95)
+      ? {axis:'finish_temperature',delta:-1} : null
+    return done('ratio','concentration_'+f.concentration,{axis:'water',delta,target_ratio:target,companion,
+      userMessage:'上杯'+choices.concentration[f.concentration]+'，过粉比从 1:'+baseRatio+' 调为 1:'+target+
+        (companion?'，尾苦轻微，同时小幅降低最后一至两段水温。':'，沿用其余冲煮参数。')})
   }
   if (f.verdict === 'good') return done('keep','satisfied')
   const key = defectKey(f), detail = f.defect_detail || {}
-  if (!key || (!single[key] && !pairs[key])) return done('keep','unclear_defect',{userMessage:'这组感受还没有明确的换向依据，请先核对最明显的一项。'})
+  if (!key) return done('keep','unclear_defect',{userMessage:'这组感受还没有明确的换向依据，请先核对最明显的一项。'})
   if (detail.bitter === 'woody') return done('stop','woody',{userMessage:'已出现木质或纸板感，建议先检查豆况。'})
   if (detail.sour === 'green' && prior?.feedback?.defect_detail?.sour === 'green' &&
       cup.recipe.payload.recipe.pours?.[0]?.temperature > prior.recipe?.payload?.recipe?.pours?.[0]?.temperature) {
@@ -218,7 +203,10 @@ function feedbackDecision({cups = [],bean,mode,person_id,targetRatio,bypassMl = 
   result.avoid_skeletons = [...avoid]
   if (badEvidence(cup) && badEvidence(prior) && current && prior.recipe?.skeleton && current !== prior.recipe.skeleton)
     return done('stop','failed_after_switch',{userMessage:'这支豆连续两杯评价不行，换骨架后仍未改善，建议停止试调。'})
-  const repeated = f.verdict === 'ok' && prior?.feedback?.verdict === 'ok' &&
+  const comparable=prior?.recipe?.payload?.doseGrams===cup.recipe.payload.doseGrams &&
+    (prior?.brew.observations?.dripper||'')===(cup.brew.observations?.dripper||'') &&
+    (prior?.brew.observations?.filter||'')===(cup.brew.observations?.filter||'')
+  const repeated = comparable && prior?.brew.status==='completed' && f.verdict === 'ok' && prior?.feedback?.verdict === 'ok' &&
     prior.feedback.concentration === 'just' && ['same','worse'].includes(f.improvement) &&
     current && prior.recipe?.skeleton === current && !priorCurve?.flags?.length &&
     key === defectKey(prior.feedback) && key.split('+').every(k=>detail[k] === prior.feedback.defect_detail?.[k])
@@ -230,27 +218,82 @@ function feedbackDecision({cups = [],bean,mode,person_id,targetRatio,bypassMl = 
       return done('keep','review_direction_'+key,{userMessage:'本杯反馈和你选择的「'+(direction === 'more' ? '多萃' : '少萃')+'一点」指向不同；先保留原方，请在审核时决定优先调整哪一项。'})
     }
   }
-  const target = route(key)
-  if (target && (f.verdict === 'bad' || repeated) && !['green','burnt','gritty'].some(v=>Object.values(detail).includes(v))) {
-    if (fixed && target !== fixed) return done('stop','dedicated_skeleton',{userMessage:'本豆使用专用骨架，先核对豆况和制作条件。'})
-    if (current === target || avoid.has(target))
-      return done('stop','no_repeat_'+target,{userMessage:'目标骨架已经试过，建议先核对豆况和水温。'})
-    const symptoms=key.split('+').map(k=>choices.defects[k]).join('、')
-    return done('switch','switch_'+key+'_'+target,{skeleton:target,reset_anchor:true,
-      userMessage:(repeated ? '连续两杯' : '上杯')+'反馈「'+symptoms+'」'+(repeated ? '且未改善' : '，总评不行')+'，本杯改用'+target+'，重新确定研磨。'})
+  const has=k=>key.split('+').includes(k)
+  const under=has('sour') || has('thin')
+  const over=has('bitter') || has('astringent') || has('muddy')
+  const review=message=>done('keep','review_'+key,{userMessage:message})
+  const r=cup.recipe.payload.recipe, pours=r.pours
+  const previous=prior?.recipe?.payload?.recipe
+  const severe=f.verdict==='bad' || repeated
+  const short=detail.thin==='finish' || /余韵短|吞咽后.*消失|收尾弱|回甘短/.test(note)
+  const blocked=f.drainage==='slow' || /堵塞|滞流|排水慢|积水|排空慢|堵了/.test(note)
+  const repeatedOver=comparable && prior?.recipe?.skeleton==='③' && badEvidence(prior) &&
+    prior.feedback.defects?.some(k=>['bitter','astringent','muddy'].includes(k))
+  const eased=previous && (mode==='xbloom' && r.grinderSize>previous.grinderSize ||
+    mode==='c40' && cup.brew.actual_clicks>prior.brew.actual_clicks ||
+    pours.every((p,i)=>p.temperature<previous.pours[i]?.temperature) ||
+    pours.reduce((n,p)=>n+p.pausing,0)<previous.pours.reduce((n,p)=>n+p.pausing,0))
+  function changeStructure(target,why) {
+    if (avoid.has(target)) return review('目标骨架已有失败记录，请先复核反证。')
+    return done('switch','switch_'+key+'_'+target,{skeleton:target,reset_anchor:true,userMessage:why})
   }
-  let change = pairs[key] || single[key]?.[detail[key]]
-  if (direction === 'less' || direction === 'more') {
-    if (!change) change = ['temperature',direction === 'more' ? 1 : -1]
-    // For an expressed incremental preference, move one device step.
-    if (['temperature','grind'].includes(change[0])) change = [change[0],Math.sign(change[1])]
+  if (under && over || under && /尾涩|尾苦|涩重|苦涩/.test(note) || detail.astringent==='gritty' || /不均匀|通道效应|霉味|器具异味/.test(note))
+    return review('先检查粉床均匀度、细粉、豆况及器具，暂不增加或削弱萃取。')
+  if (severe && !fixed && current==='③' && repeatedOver && over && !finish &&
+      (eased || blocked && /五段.*(?:积水|滞流|堵)/.test(note)) && !['late','finish','cool','stale','burnt'].some(k=>Object.values(detail).includes(k)))
+    return changeStructure('①','五段降强度后仍明显过强或反复排水受阻，回四段对照。')
+  if (blocked || f.cooling==='better' || detail.sour==='green' || /凉了更好喝|凉后更好喝/.test(note))
+    return review('先核对排空、豆况和冷热变化，避免盲目提高萃取。')
+  if (detail.muddy==='off' && !finish && !whole) return review('杂闷来源未明，先检查储存、用水和器具。')
+  if (detail.bitter!=='finish' && detail.muddy!=='stale' && (f.cooling==='worse' || ['late','cool'].includes(detail.bitter) || /凉后|放凉|变凉/.test(note)) && !finish && !short && !whole)
+    return review('先区分冷却后的整杯变化和吞咽后的余韵，再核对浓度。')
+  if (Object.values(detail).includes('other') && !finish && !short && !whole && !/欠萃|过萃/.test(note))
+    return review('请核对感受的起始位置和持续范围。')
+  const tail=!whole && (finish || short || detail.bitter==='finish' || detail.muddy==='stale')
+  if (tail && (short && over || finish && under || has('astringent') || detail.thin==='all'))
+    return review('收尾和整体表现有冲突，请核对入口甜感、尾涩与排空。')
+  if (detail.thin==='tail' && !short && !whole) return review('请区分吞咽后余韵短和降温后整体转淡。')
+  const drained=f.drainage==='clear' || /排水顺畅|排空正常|排水正常|排水有余量|下水顺畅/.test(note)
+  const sustained=f.cooling==='weak' || /中低温.*弱|持续欠萃|严重欠萃|明显欠萃|全程.*酸|磨细.*仍/.test(note)
+  if (severe && !fixed && !tail && under && current==='①' && pours.length===4 && drained &&
+      (sustained || has('sour') && has('thin')) && !/苦涩|尾杂|不干净/.test(note))
+    return changeStructure('③','四段整体欠萃且排水有余量，改用五段观察甜感和结构。')
+
+  const sign=under?1:-1
+  const tune=(axis,delta,why,extra={})=>done('tune','tune_'+axis+'_'+(under?'more':'less'),{
+    axis,delta,severity:severe?'pronounced':'minor',diagnosis:(tail?'尾段':'整体')+(under?'萃取偏少':'萃取偏多'),userMessage:why,...extra})
+  if (tail) {
+    if (pours.length!==4 || current==='③') return review('保留原结构，单独评估后段'+(under?'升温':'降温')+'，暂不套用四段温度。')
+    if (comparable && prior?.recipe?.skeleton===current && prior.feedback?.verdict!=='good' &&
+        previous?.pours?.length===4 && pours.slice(2).every((p,i)=>(p.temperature-previous.pours[i+2].temperature)*sign>0) &&
+        defectKey(prior.feedback)===key && f.improvement!=='better')
+      return review('上次已同向调整尾温但问题仍在，请复核豆况和排水。')
+    if (under && short && drained && pours[2].pausing<59) {
+      return tune('tail_temperature',1,'前中段已成立，余韵偏短且排水顺畅。提高尾温，适度延长第三段驻留。',{
+        companion:{axis:'mid_pause',delta:1,stage:2}
+      })
+    }
+    return tune('tail_temperature',sign,under?'余韵短，核对前中段甜感后提高尾温。':'尾段降温，保留前两段与其他参数，核对余韵是否更清晰。')
   }
-  if (!change) return done('keep','unclear_detail',{userMessage:'这项感受需要人工核对，再决定调什么。'})
-  const [axis,delta] = change
-  if (mode !== 'xbloom' && (axis === 'rpm' || axis === 'grind'))
-    return done('keep','external_grinder_'+key,{userMessage:axis === 'rpm' ? '请在自己的磨豆机调整转速或筛粉，再按原冲煮配方比较。' :
-      '请在自己的磨豆机'+(delta < 0 ? '略调细' : '略调粗')+'，再按原冲煮配方比较。'})
-  return done('tune','tune_'+key+'_'+(detail[key] || 'pair'),{axis,delta})
+  if (detail.bitter==='burnt') return tune('temperature',-1,'先查烘焙和器具。确认有热刺激时整体降温，复核焦苦。')
+  const mild=/轻微|略微|一丁点|差一点|一格太大|研磨已验证/.test(note)
+  const limit=mode==='xbloom' && (under?r.grinderSize===1:r.grinderSize===80)
+  if (mild || limit) return tune('pause',sign,(under?'延长':'缩短')+'段间驻留，核对水位与排空，保持注水流速。')
+  if (mode!=='xbloom') {
+    const clicks=cup.brew.actual_clicks
+    const hint=Number.isInteger(clicks)?'上杯实际 '+clicks+' 格。':''
+    return done('keep','external_grinder_'+key,{userMessage:hint+'请在自己的磨豆机'+(under?'略调细':'略调粗')+'，核对本杯已选刻度，保留注水程序。'})
+  }
+  if (current==='③' && !fixed && over && whole && f.verdict==='bad' && drained && !tail &&
+      !['late','cool','finish','stale'].some(k=>Object.values(detail).includes(k)) &&
+      pours.slice(1,-1).some(p=>p.pausing>0)) {
+    return tune('grind',1,'五段整杯明显偏苦且排水顺畅，回粗研磨，并小幅缩短中后段驻留。',{
+      companion:{axis:'mid_pause',delta:-1}
+    })
+  }
+  const alternatives=[{axis:'pause',delta:sign}]
+  if (current==='③' && over) alternatives.push({axis:'temperature',delta:sign})
+  return tune('grind',-sign,(under?'整体偏弱，优先磨细，观察甜感与排水。':'整体偏强，优先回粗，观察苦涩与醇厚度。'),{alternatives})
 }
 
 module.exports = {feedbackDecision,curveSnapshot,agSource}

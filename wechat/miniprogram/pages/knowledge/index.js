@@ -27,7 +27,7 @@ Page({
       if (/^#{1,6}\s/.test(text)) section = sections.push(text.replace(/^#+\s*/,''))-1
       return {index,section,text}
     })
-    this.setData({allowed:true,canUpgrade:edition.release!=='v1.9.9',version:label(edition),revision:edition.revision,editor:edition.editor,
+    this.setData({allowed:true,canUpgrade:edition.release!=='v2.0.0',version:label(edition),revision:edition.revision,editor:edition.editor,
       sections,section:0,historyView:'',versionText:'',blocks:[],historyItems:[],summary:'',editing:false,preview:false,before:'',after:''})
     this.filter()
   },
@@ -73,7 +73,7 @@ Page({
     await this.write('publish',{content:lines.join('\n'),summary:this.data.summary})
   },
   async upgrade() {
-    const answer = await wx.showModal({title:'启用 v1.9.9？',content:'以新版完整正文替换当前内容。当前修订会保存到版本历史，可随时恢复。',confirmText:'启用新版'})
+    const answer = await wx.showModal({title:'启用 v2.0.0？',content:'以新版完整正文替换当前内容。当前修订会保存到版本历史，可随时恢复。',confirmText:'启用新版'})
     if (answer.confirm) await this.write('upgrade',{})
   },
   async restore() {

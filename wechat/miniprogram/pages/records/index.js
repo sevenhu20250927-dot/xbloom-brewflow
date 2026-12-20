@@ -7,7 +7,7 @@ const tasteOptions = Object.fromEntries(Object.entries(choices).map(([key,labels
 function tasteForm(saved = {}) {
   return {concentration:saved.concentration || '', verdict:saved.verdict || '', defects:saved.defects || [],
     defect_detail:saved.defect_detail || {}, note:saved.note || '', positive:saved.positive || '',
-    direction:saved.direction || '',improvement:saved.improvement || ''}
+    drainage:saved.drainage || '',cooling:saved.cooling || '',direction:saved.direction || '',improvement:saved.improvement || ''}
 }
 function describeTaste(form) {
   if (!form.verdict) return []
@@ -16,7 +16,7 @@ function describeTaste(form) {
     const detail = scenarios[defect]?.[form.defect_detail[defect]] || '见备注'
     words.push(choices.defects[defect]+' · '+detail)
   }
-  words.push(choices.direction[form.direction],choices.improvement[form.improvement])
+  words.push(choices.drainage[form.drainage],choices.cooling[form.cooling],choices.direction[form.direction],choices.improvement[form.improvement])
   return words.filter(Boolean)
 }
 
@@ -153,7 +153,7 @@ Page({
     const comparable = form.verdict === 'ok' && this.priorTaste?.verdict === 'ok' &&
       form.defects.some(key=>this.priorTaste.defects?.includes(key))
     const rows = tasteOptions.defects.map(item => ({...item,selected:form.defects.includes(item.value),
-      options:[...options(scenarios[item.value]),{value:'other',label:'都不太像，在备注里写一句'}],
+      options:[...options(scenarios[item.value]).filter(o=>o.value!=='late' || form.defect_detail[item.value]==='late'),{value:'other',label:'都不太像，在备注里写一句'}],
       detail:form.defect_detail[item.value] || ''}))
     this.setData({tasteForm:form,defectRows:rows,comparable:!!comparable})
   },
@@ -168,7 +168,7 @@ Page({
     } else if (field === 'detail') {
       form.defect_detail = {...form.defect_detail,[e.currentTarget.dataset.defect]:value}
     } else {
-      const optional = ['positive','direction','improvement'].includes(field)
+      const optional = ['positive','direction','improvement','drainage','cooling'].includes(field)
       form[field] = optional && form[field]===value ? '' : value
       if (field === 'verdict') {
         if (value === 'good') {form.defects=[];form.defect_detail={}}
