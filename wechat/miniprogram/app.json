@@ -2,20 +2,26 @@
   "pages": [
     "pages/home/index",
     "pages/menu/index",
-    "pages/order-history/index",
     "pages/studio/index",
     "pages/c40/index",
-    "pages/ble-diagnostics/index",
-    "pages/records/index",
-    "pages/inventory/index",
-    "pages/settings/index",
-    "pages/archive/index",
-    "pages/equipment/index",
-    "pages/knowledge/index"
+    "pages/records/index"
   ],
   "subPackages": [
+    { "root": "pages/order-history", "pages": ["index"] },
+    { "root": "pages/ble-diagnostics", "pages": ["index"] },
+    { "root": "pages/inventory", "pages": ["index"] },
+    { "root": "pages/settings", "pages": ["index"] },
+    { "root": "pages/archive", "pages": ["index"] },
+    { "root": "pages/equipment", "pages": ["index"] },
+    { "root": "pages/knowledge", "pages": ["index"] },
     { "root": "guide", "pages": ["index"] }
   ],
+  "preloadRule": {
+    "pages/home/index": {
+      "network": "all",
+      "packages": ["pages/inventory", "pages/settings", "pages/order-history"]
+    }
+  },
   "window": {
     "navigationBarTitleText": "今日豆单",
     "navigationBarBackgroundColor": "#acafb6",
