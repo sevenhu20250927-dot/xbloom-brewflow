@@ -1,5 +1,5 @@
 <view class="home">
-  <navigator class="cover" url="/pages/menu/index" hover-class="pressed" aria-label="打开今日豆单">
+  <navigator class="cover tone-0 tint" url="/pages/menu/index" hover-class="pressed" aria-label="打开今日豆单">
     <view class="cover-photo art-window art-order-history" aria-hidden="true">
       <image class="art-image" src="/art/order-history.jpg" mode="widthFix"/>
     </view>
@@ -13,14 +13,15 @@
       <text class="cover-date">{{day}}</text>
     </view>
   </navigator>
-  <navigator wx:for="{{links}}" wx:key="page" class="gallery-heading" url="/pages/{{item.page}}/index" hover-class="pressed">
+  <navigator wx:for="{{links}}" wx:key="page" class="gallery-heading tint tone-{{(index + 1) % 7}}" url="/pages/{{item.page}}/index" hover-class="pressed">
     <view class="gallery-copy">
       <view wx:if="{{item.kicker}}" class="kicker">{{item.kicker}}</view>
       <view class="headline">{{item.title}}</view>
     </view>
     <view class="gallery-art art-window art-{{item.art || item.page}}" aria-hidden="true">
-      <image class="art-image" src="/art/{{item.art || item.page}}.jpg" mode="widthFix"/>
+      <image class="entry-image" src="/art/{{item.art || item.page}}.jpg" mode="aspectFill"/>
     </view>
+    <text class="entry-arrow" aria-hidden="true">›</text>
   </navigator>
   <view class="credit">v{{version}}</view>
 </view>

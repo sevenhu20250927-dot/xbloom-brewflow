@@ -9,25 +9,29 @@
     <button wx:for="{{conflicts}}" wx:key="id" size="mini" data-index="{{index}}" bindtap="resolveBean">核对「{{item.name}}」</button>
   </view>
   <view wx:if="{{error}}" class="error">{{error}}</view><view wx:if="{{notice}}" class="notice">{{notice}}</view>
-  <view wx:if="{{editing}}" class="card">
-    <view class="name">{{photoDraft?'核对豆袋识别结果':newBean?'录入新豆':'修改豆卡'}}</view>
-    <view wx:if="{{photoDraft}}" class="muted">核对袋标，再填实际余量。未标 AG 可留空。</view>
-    <label wx:for="{{textFields}}" wx:key="key" class="label">{{item.label}}{{item.required?' *':''}}
-      <input class="field" data-field="{{item.key}}" value="{{form[item.key]}}" maxlength="1200" bindinput="update"/>
-    </label>
-    <view class="label">烘焙日期</view>
-    <view class="date-row"><picker mode="date" value="{{form.roast_date}}" data-field="roast_date" bindchange="update"><view class="control">{{form.roast_date || '未填写'}}</view></picker><button wx:if="{{form.roast_date}}" size="mini" bindtap="clearDate">清空</button></view>
-    <view class="amounts">
-      <label class="label">总克数 / g<input class="field" type="digit" data-field="total_grams" value="{{form.total_grams}}" bindinput="update"/></label>
-      <label class="label">剩余克数 / g<input class="field" type="digit" data-field="remaining_grams" value="{{form.remaining_grams}}" bindinput="update"/></label>
-      <label class="label">采购总价 / 元<input class="field" type="digit" data-field="price_total" value="{{form.price_total}}" bindinput="update"/></label>
-      <label class="label">AG 色值<input class="field" type="digit" data-field="ag_color" placeholder="未提供时暂估 90" value="{{form.ag_color}}" bindinput="update"/></label>
+  <block wx:if="{{editing}}">
+    <view class="card tint tone-0">
+      <view class="name">{{photoDraft?'核对豆袋识别结果':newBean?'录入新豆':'修改豆卡'}}</view>
+      <view wx:if="{{photoDraft}}" class="muted">核对袋标，再填实际余量。未标 AG 可留空。</view>
+      <label wx:for="{{textFields}}" wx:key="key" class="label">{{item.label}}{{item.required?' *':''}}
+        <input class="field" data-field="{{item.key}}" value="{{form[item.key]}}" maxlength="1200" bindinput="update"/>
+      </label>
     </view>
-    <label wx:if="{{form.ag_color}}" class="row">AG 为估值或来源待核实<switch color="#49666b" checked="{{form.ag_estimated}}" data-field="ag_estimated" bindchange="update"/></label>
-    <view class="actions"><button class="primary" disabled="{{busy}}" loading="{{busy}}" bindtap="save">保存豆卡</button><button disabled="{{busy}}" bindtap="close">返回</button></view>
-  </view>
+    <view class="card tint tone-1">
+      <view class="label">烘焙日期</view>
+      <view class="date-row"><picker mode="date" value="{{form.roast_date}}" data-field="roast_date" bindchange="update"><view class="control">{{form.roast_date || '未填写'}}</view></picker><button wx:if="{{form.roast_date}}" size="mini" bindtap="clearDate">清空</button></view>
+      <view class="amounts">
+        <label class="label">总克数 / g<input class="field" type="digit" data-field="total_grams" value="{{form.total_grams}}" bindinput="update"/></label>
+        <label class="label">剩余克数 / g<input class="field" type="digit" data-field="remaining_grams" value="{{form.remaining_grams}}" bindinput="update"/></label>
+        <label class="label">采购总价 / 元<input class="field" type="digit" data-field="price_total" value="{{form.price_total}}" bindinput="update"/></label>
+        <label class="label">AG 色值<input class="field" type="digit" data-field="ag_color" placeholder="未提供时暂估 90" value="{{form.ag_color}}" bindinput="update"/></label>
+      </view>
+      <label wx:if="{{form.ag_color}}" class="row">AG 为估值或来源待核实<switch color="#49666b" checked="{{form.ag_estimated}}" data-field="ag_estimated" bindchange="update"/></label>
+      <view class="actions"><button class="primary" disabled="{{busy}}" loading="{{busy}}" bindtap="save">保存豆卡</button><button disabled="{{busy}}" bindtap="close">返回</button></view>
+    </view>
+  </block>
   <block wx:else>
-    <view wx:if="{{operator && (showText || scanError || recognizing)}}" class="card">
+    <view wx:if="{{operator && (showText || scanError || recognizing)}}" class="card tint tone-0">
       <view class="name">{{showText?'文本建卡':'拍豆袋入库'}}</view><view class="muted">将{{showText?'袋标文字':'一张包装标签照片'}}发给 DeepSeek，核对后保存。</view>
       <view wx:if="{{recognizing}}" class="muted">正在识别豆袋…</view>
       <block wx:if="{{showText}}">
@@ -40,7 +44,7 @@
       </view>
       <navigator url="/pages/settings/index?section=ai" class="muted">个人 AI 设置 ›</navigator>
     </view>
-    <view wx:if="{{importList.length}}" class="card"><view class="name">选择要导入的豆卡</view><view class="muted">相同编号仅首次入库，再次导入会保留当前余量。</view>
+    <view wx:if="{{importList.length}}" class="card tint tone-1"><view class="name">选择要导入的豆卡</view><view class="muted">相同编号仅首次入库，再次导入会保留当前余量。</view>
       <checkbox-group bindchange="select">
         <label class="import-row" wx:for="{{importList}}" wx:key="id"><checkbox color="#49666b" disabled="{{item.exists || busy}}" checked="{{item.checked}}" value="{{item.id}}"/><text>{{item.roaster}} {{item.name}} · {{item.remaining}} g {{item.exists?'（已有）':''}}</text></label>
       </checkbox-group>

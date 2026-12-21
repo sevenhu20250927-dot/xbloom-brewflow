@@ -11,10 +11,10 @@
   <view wx:elif="{{error}}" class="error">{{error}}<button bindtap="reload">重新读取</button></view>
   <view wx:elif="{{!rows.length}}" class="muted">还没有历史订单。</view>
   <block wx:else>
-    <view wx:for="{{rows}}" wx:key="id" class="card">
+    <view wx:for="{{rows}}" wx:key="id" class="card tint {{item.group}}">
       <view class="heading">{{item.title}}</view>
       <view wx:if="{{item.note}}" class="sub">备注 · {{item.note}}</view>
-      <view class="sub">{{item.statusLabel}} · {{item.when}}</view>
+      <view class="row"><text class="status-pill">{{item.statusLabel}}</text><text class="sub">{{item.when}}</text></view>
       <button wx:if="{{item.brew_id}}" class="quiet" data-id="{{item.brew_id}}" bindtap="openBrew">查看本杯记录</button>
     </view>
   </block>

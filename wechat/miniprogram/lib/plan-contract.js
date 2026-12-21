@@ -78,7 +78,7 @@ function planningHistory(beanId,personId,history,externalGrind) {
     .map(x=>pick(x,['id','brew_id','bean_id','text','created_at']))
   return {recipes,feedback,experiences,brews:scoped.map(b=>{
     const row=pick(b,['id','bean_id','person_id','recipe_id','mode','status','created_at','finished_at'])
-    if (b.observations) row.observations=pick(b.observations,['dripper','curve_snapshot','machine_completion'])
+    if (b.observations) row.observations=pick(b.observations,['dripper','curve_snapshot','curve_local_only','machine_completion'])
     return row
   })}
 }

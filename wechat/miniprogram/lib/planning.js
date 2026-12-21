@@ -1,4 +1,5 @@
-const {requestId} = require('./store')
+const store = require('./store')
+const {feedbackVersionId} = require('./archive-ledger')
 const mills = require('./grinders')
 const {dripperList} = require('./equipment')
 const {frames} = require('./protocol')
@@ -8,10 +9,18 @@ const contract = require('./plan-contract')
 const {requestedSkeleton,matchesSkeleton} = require('./skeleton-selection')
 const {bypassVolume} = require('./bypass-preference')
 const beanFields = ['id','name','roaster','origin','process','flavor','roast_date','variety','roast_level','ag_color','ag_estimated','ag_source','storage_state']
-async function personalResult(input) {
+async function personalResult(input,trace) {
   const edition = input.task === 'recommendation' ? undefined : await require('./published-knowledge').forPlanning()
+  if (trace) trace.knowledge = project(edition,['release','revision','offline'])
   const {messages,context} = contract.prepare(input,edition)
+  if (trace) {
+    trace.model = personal.model
+    trace.failure_stage = 'request'
+    if (context.request.target_skeleton) trace.target_skeleton = context.request.target_skeleton
+    if (context.route.source_brew_id) trace.source_brew_id = context.route.source_brew_id
+  }
   const reply = await personal.complete(messages,input.task === 'recommendation' ? undefined : {timeout:120000,maxTokens:8192})
+  if (trace) Object.assign(trace,{raw_reply:reply.content,model:reply.model,finish_reason:'stop',failure_stage:'validation'})
   return {...contract.validate(reply.content,context),model:reply.model,usage:reply.usage,source:'DeepSeek'}
 }
 
@@ -21,10 +30,14 @@ function project(record, keys) {
   for (const key of keys) if (record[key] !== undefined) result[key] = record[key]
   return result
 }
+function reviewSnapshot(draft) {
+  // 手调可从旧配方开始。母方编号与创建时间留在复用记录中。
+  return project(draft,['title','mode','goal','payload','skeleton','reason_code','rationale','risks','evidence','source','provenance'])
+}
 async function deepseek(input,state) {
   const env = getApp().globalData.cloudEnv
   if (state.viewer?.scope==='local' || !env || !wx.cloud) throw Error('请在「AI 设置」保存个人 DeepSeek API Key，或选用本地规则。')
-  const id = requestId()
+  const id = store.requestId()
   const call = async data => {
     const reply = await wx.cloud.callFunction({name:'plan',config:{env},data})
     return reply.result
@@ -59,9 +72,14 @@ async function deepseek(input,state) {
   }
   throw Error('未收到任务结果，请凭编号 '+id+' 核对云端状态。')
 }
-function rule(input) {
+function rule(input,trace) {
   const plan=contract.buildPlan(input)
   const {payload,route,identity,enforceCup}=plan
+  if (trace) {
+    const target = plan.structureRequest || plan.appliedRule?.target
+    if (target) trace.target_skeleton = target
+    if (route.source_brew_id) trace.source_brew_id = route.source_brew_id
+  }
   const {bean,dose,mode,goal,revision}=input
   const target=(revision?revision.note:goal).trim()
   const finesObservation=!revision && (input.c40 || input.grinder) && /^细粉(?:较|偏|比较)?多[。！!]?$/.test(target)
@@ -104,7 +122,7 @@ function rule(input) {
     risks:[plan.card.ag_source!=='measured'?'AG 未实测，继续以本杯品饮核对。':'请按本杯品饮复核。'],
     evidence:plan.appliedRule ? [plan.appliedRule] : [],source:'本地规则'}
 }
-async function plan(options) {
+async function plan(options,version) {
   const {bean,dose,mode,goal,state,person_id,currentDraft,note} = options
   const pref=contract.personalPreference(state.preferences.find(p=>String(p.person_id)===String(person_id)),person_id,options.useAI)
   const input = {bean,dose,mode,goal,person_id,person_name:(state.people.find(p=>p.id===person_id)||{}).name,
@@ -121,14 +139,44 @@ async function plan(options) {
     if (row && !row.archived && row.recipe_prompt?.trim()) notes[kind] = {name:row.name, note:row.recipe_prompt.trim()}
   }
   if (Object.keys(notes).length) input.equipment_notes = notes
-  if (!options.useAI) return rule(input)
+  if (!version) return generate(input,options)
+
+  const account = state.viewer.account
+  // 两台设备可能分别改出同一修订号。用本轮实际读到的品评快照标识区分两版。
+  const feedback = new Map((state.feedback || []).map(row=>[row.id,row]))
+  const feedback_refs = input.feedback.map(row=>({...project(row,['id','brew_id','revision']),
+    version_id:feedbackVersionId(feedback.get(row.id))}))
+  const pending = {...version,status:'pending',input:{...version.input,preference:pref,feedback_refs}}
+  await store.savePlanVersion(pending,account)
+  const trace = {failure_stage:'prepare'}
+  let draft
+  try {
+    draft = await generate(input,options,trace)
+  } catch (err) {
+    if (err.reply) Object.assign(trace,project(err.reply,['model','finish_reason','raw_reply']),{failure_stage:'response'})
+    await store.savePlanVersion({...pending,...trace,status:'failed',error:err.message},account)
+    throw err
+  }
+  delete trace.failure_stage
+  await store.savePlanVersion({...pending,...trace,status:'succeeded',draft:reviewSnapshot(draft)},account)
+  return draft
+}
+async function generate(input,{useAI,bean,dose,state,currentDraft,note},trace) {
+  if (!useAI) {
+    if (trace) {
+      trace.knowledge = project(require('./knowledge-edition').baseline,['release','revision'])
+      trace.failure_stage = 'rules'
+    }
+    return rule(input,trace)
+  }
   input.bean=project(bean,beanFields)
   let draft, target = currentDraft && requestedSkeleton(note)
   if (personal.configured()) {
-    draft = await personalResult(input)
+    draft = await personalResult(input,trace)
   } else {
     // 共享工作室的云函数可能仍是旧版，不能直接接受未落实器材规则的程序。
     if (!currentDraft && input.equipment_notes) target = contract.buildPlan(input).appliedRule?.target
+    if (trace) trace.failure_stage = 'request'
     draft = await deepseek(input,state)
   }
   frames(draft.payload)
@@ -152,4 +200,4 @@ async function recommend({state,person_id}) {
   return personalResult({task:'recommendation',person_id,candidates,preference:menuPreference(preference),
     feedback:state.feedback.filter(f => f.person_id === person_id && !c40Cups.has(f.brew_id)).map(f => project(f,contract.reviewFields))})
 }
-module.exports = {plan,recommend}
+module.exports = {plan,recommend,reviewSnapshot}

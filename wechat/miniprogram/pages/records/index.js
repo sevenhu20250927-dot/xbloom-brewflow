@@ -1,6 +1,8 @@
 const mills = require('../../lib/grinders')
 const {tastingGrind} = require('../../lib/local-store')
 const store = require('../../lib/store')
+const {pageOf,chartPage} = require('./index.trace.js')
+const {category} = require('../../lib/menu-daily')
 const {choices,scenarios,validateFeedback} = require('../../lib/cup-feedback')
 const options = labels => Object.entries(labels).map(([value,label])=>({value,label}))
 const tasteOptions = Object.fromEntries(Object.entries(choices).map(([key,labels])=>[key,options(labels)]))
@@ -38,7 +40,7 @@ function asLines(items) {
 
 Page({
   data: { loading:true, busy:'', error:'', notice:'', rows:[], detail:null, recipe:null, reasons:[],
-    evidence:[], samples:[], events:[], showEvents:false, section:'', tasteOpen:false, canTaste:false, isOperator:false,
+    evidence:[], samples:[], events:null, showEvents:false, section:'', tasteOpen:false, canTaste:false, isOperator:false,
     people:[], personIndex:0, tasteOptions, tasteForm:tasteForm(), defectRows:[], tasteWords:[], olderTaste:null,
     hasTaste:false, conflict:false, comparable:false, revision:0, experience:'', experiences:[] },
   onLoad(query) {
@@ -65,8 +67,11 @@ Page({
       this.snapshot = await store.state()
       const state = this.snapshot
       const isOperator = state.viewer.role === 'operator'
-      const rows = state.brews.map(b => ({ id:b.id, name:get(state.beans,b.bean_id)?.name || '咖啡',
-        when:timeLabel(b.created_at), statusLabel:labels[b.status] || b.status }))
+      const rows = state.brews.map(b => {
+        const bean = get(state.beans,b.bean_id)
+        return {id:b.id, name:bean?.name || '咖啡', group:category(bean).key,
+          when:timeLabel(b.created_at), statusLabel:labels[b.status] || b.status}
+      })
       const people = state.people.filter(person => isOperator || same(person.id,state.viewer.person_id))
       this.setData({ rows, people, isOperator, loading:false })
       const id = this.requestedId || this.data.detail?.id
@@ -82,6 +87,7 @@ Page({
       const detail = await store.brewDetail({id})
       if (this.sequence !== seq) return
       const obs = detail.observations || {}
+      this.trace = {samples:obs.samples || [],events:(obs.events || []).map(({rawHex,...event})=>event)}
       const recipe = get(state.recipes, detail.recipe_id) || null
       const order = get(state.orders,detail.order_id)
       const personId = order?.person_id || detail.person_id || state.viewer.person_id
@@ -89,17 +95,23 @@ Page({
       const personIndex = Math.max(0,people.findIndex(p => same(p.id,personId)))
       const experiences = state.experiences.filter(x => same(x.brew_id, id))
       const gear = mills.gearOf(recipe)
-      const summary = { id:detail.id, bean:get(state.beans,detail.bean_id)?.name || '咖啡', when:timeLabel(detail.created_at),
+      const bean = get(state.beans,detail.bean_id)
+      const unsettled = ['brewing','needs_review'].includes(detail.status)
+      const summary = { id:detail.id, bean:bean?.name || '咖啡', group:category(bean).key, when:timeLabel(detail.created_at),
         status:labels[detail.status] || detail.status, mode:modes[detail.mode] || detail.mode,
         tastingGrind:detail.tasting_grind || tastingGrind(detail,recipe),
         plannedGrind:gear ? mills.description(gear)+' · 计划 '+mills.planned(gear) : '',
         failedOrder:detail.status === 'failed' && order?.status === 'failed' && same(order.brew_id,detail.id),
-        canReconcile:['brewing','needs_review'].includes(detail.status),
+        canReconcile:unsettled && !detail.restored_unsettled,
+        originalDeviceOnly:unsettled && detail.restored_unsettled === true,
+        curveLocalOnly:obs.curve_local_only === true,
+        traceError:obs.trace_error || '',
+        legacyDraft:state.viewer.scope === 'local' && !detail.selection_id,
         consumption:detail.consumption_g == null ? '未记录' : detail.consumption_g + ' g',
         note:obs.note || '', dripper:obs.dripper || '', completion:obs.machine_completion === 'program_ended' ?
           '收到设备程序结束信号' : obs.machine_completion === 'manual' ? '手冲人工记录' : obs.machine_completion === 'unconfirmed' ? '机器结束未确认' : '' }
       this.setData({ detail:summary, people, recipe, canTaste:people.length > 0 && ['completed','needs_review'].includes(detail.status),
-        samples:obs.samples || [], events:obs.events || [], showEvents:false, section:'', reasons:asLines(recipe?.rationale),
+        ...chartPage(this.trace.samples), events:pageOf(this.trace.events), showEvents:false, section:'', reasons:asLines(recipe?.rationale),
         evidence:asLines(recipe?.evidence), personIndex, experiences, experience:'' })
       this.loadFeedback(personIndex)
       if (this.requestedTaste && this.data.canTaste && !this.data.archived) this.openTaste()
@@ -108,7 +120,15 @@ Page({
       if (this.sequence === seq) this.setData({ error:errorText(err) })
     } finally { if (this.sequence === seq) this.setData({ busy:'' }) }
   },
-  back() { this.setData({ detail:null, notice:'', error:'' }) },
+  back() {
+    this.trace = null
+    this.setData({detail:null,notice:'',error:'',events:null,samples:[]})
+  },
+  tracePage(e) {
+    const {kind} = e.currentTarget.dataset
+    const offset = Number(e.currentTarget.dataset.offset)
+    this.setData(kind === 'samples' ? chartPage(this.trace.samples,offset) : {events:pageOf(this.trace.events,offset)})
+  },
   toggleEvents() { this.setData({ showEvents:!this.data.showEvents }) },
   toggleSection(e) {
     const section = e.currentTarget.dataset.section

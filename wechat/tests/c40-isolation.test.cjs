@@ -65,6 +65,10 @@ function assertOriginalRows(before,after,changed={}) {
   }
 }
 
+function ledgerTables({plan_versions,plan_selections,archiveSync,bean_versions,feedback_versions,...tables}) {
+  return tables
+}
+
 for (const [label,action,status,grams,source] of [
   ['完成沿用审核粉量','completed','completed',12,'reviewed_recipe_dose'],
   ['失败未用豆','制作失败 · 未耗豆（0 g）','failed',0,'operator_report'],
@@ -148,16 +152,27 @@ test('混合旧账本从 C40 制作台预览、审核、取消确认、开始到
   assert.deepEqual(studioPage.data.savedRecipes,[])
   await studioPage.generate()
   assert.equal(studioPage.data.phase,'review',studioPage.data.error)
-  assert.deepEqual(read(),before)
+  const preview = read()
+  assert.deepEqual(ledgerTables(preview),ledgerTables(before))
+  assert.equal(preview.plan_versions.length,1)
+  const [version] = preview.plan_versions
+  assert.equal(version.status,'succeeded')
+  assert.deepEqual(version.input.grinder,gear)
+  assert.deepEqual(version.input.feedback_refs,[])
+  assert.deepEqual(version.draft.payload,studioPage.data.draft.payload)
   await studioPage.accept()
   assert.equal(studioPage.data.phase,'prepare',studioPage.data.error)
   const reviewed = studioPage.recipe
   assert.equal(reviewed.mode,'c40')
   assert.deepEqual(reviewed.c40,gear)
   const afterReview = read()
-  const {c40Records,...oldTables} = afterReview
-  assert.deepEqual(oldTables,before)
+  const {c40Records,...oldTables} = ledgerTables(afterReview)
+  assert.deepEqual(oldTables,ledgerTables(before))
   assert.deepEqual(c40Records,{recipes:[reviewed]})
+  assert.equal(afterReview.plan_selections.length,1)
+  const [selection] = afterReview.plan_selections
+  assert.equal(selection.version_id,version.id)
+  assert.equal(selection.recipe_id,reviewed.id)
 
   let confirmed = false
   wx.showModal = opts=>{
@@ -175,6 +190,7 @@ test('混合旧账本从 C40 制作台预览、审核、取消确认、开始到
   await studioPage.startCup()
   assert.equal(studioPage.data.phase,'running',studioPage.data.error)
   const brew = studioPage.active
+  assert.equal(brew.selection_id,selection.id)
   assert.deepEqual([brew.mode,brew.order_id,brew.recipe_id,brew.actual_clicks,brew.brewer_id],['c40',orderId,reviewed.id,gear.clicks,'mock-device'])
   assert.equal(begin.mock.callCount(),1)
   assert.equal(load.mock.callCount(),1)
@@ -387,7 +403,7 @@ for (const [model,name,setting] of [['zp6','ZP6','4.5'],['df64_lsv3','DF64 + LSV
     await reload
     assert.equal(pg.data.orderId,orderId)
     assert.equal(pg.data.gear.model,model)
-    assert.deepEqual(read(),{...before,grinders:[{id:grinderId,model,name}]})
+    assert.deepEqual(ledgerTables(read()),{...ledgerTables(before),grinders:[{id:grinderId,model,name}]})
     await pg.generate()
     const contract=require('../miniprogram/lib/plan-contract')
     const request=contract.prepare({bean:pg.snapshot.beans[0],mode:'grind_own',dose:15,goal:'',person_id:1,

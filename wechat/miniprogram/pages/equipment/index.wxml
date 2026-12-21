@@ -3,7 +3,11 @@
   <button wx:if="{{!ready && error}}" bindtap="reload">重新读取</button>
   <view wx:elif="{{!ready}}" class="muted">正在读取器材…</view>
   <block wx:if="{{ready}}">
-    <view wx:if="{{editing}}" class="card">
+    <view class="gallery-heading">
+      <view class="gallery-copy"><view class="title">{{label}}管理</view></view>
+      <view class="gallery-art art-window art-settings" aria-hidden="true"><image class="art-image" src="/art/settings.jpg" mode="widthFix"/></view>
+    </view>
+    <view wx:if="{{editing}}" class="card tint tone-0">
       <view class="heading">{{editing === 'add' ? '添加' : '编辑'}}{{label}}</view>
       <input class="field" value="{{name}}" bindinput="typeName" maxlength="40" placeholder="{{label}}名称" disabled="{{busy || internal}}"/>
       <label>器材拟方规则（选填）
@@ -15,7 +19,7 @@
     </view>
     <block wx:else>
       <button class="main" bindtap="edit" disabled="{{busy}}">添加{{label}}</button>
-      <view wx:for="{{rows}}" wx:key="id" class="card">
+      <view wx:for="{{rows}}" wx:key="id" class="card tint tone-{{index % 7}}">
         <view class="name">{{item.name}}</view><view wx:if="{{item.archived}}" class="muted">已停用</view>
         <view class="row"><button size="mini" data-id="{{item.id}}" bindtap="edit" disabled="{{busy}}">编辑</button><button wx:if="{{item.model !== 'xbloom'}}" size="mini" data-id="{{item.id}}" bindtap="change" disabled="{{busy}}">{{item.archived ? '恢复使用' : '停用'}}</button></view>
       </view>

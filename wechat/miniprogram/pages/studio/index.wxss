@@ -2,26 +2,30 @@
 .field {margin:14rpx 0}
 .switch {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12rpx;margin:22rpx 0}
 button {margin:16rpx 0 0}
-.metric {font-size:37rpx;font-weight:550;line-height:1.4;margin:20rpx 0}
+.stage-strip {display:flex;gap:6rpx;margin:18rpx 0}
+.stage-strip view {flex:1;height:12rpx;border-radius:6rpx;background:var(--stripe);opacity:.24}
+.stage-strip .reached {opacity:1}
 .line {margin:12rpx 0}
 .evidence-toggle {display:flex;align-items:center;justify-content:space-between;width:100%;padding:14rpx 18rpx;background:var(--paper);font-size:26rpx}
-.pour {background:var(--paper);border-radius:20rpx;padding:14rpx 18rpx;margin:8rpx 0;font-size:27rpx}
+.pour {border-radius:20rpx;padding:14rpx 18rpx 14rpx 26rpx;margin:12rpx 0;font-size:27rpx;color:var(--chip-ink)}
 .pour text {display:block}
 .pour text + text {color:var(--muted);font-size:25rpx}
 
 .tune-row,.pour-head {display:flex;align-items:center;gap:16rpx}
 .tune-row > picker {flex:1}
-.tune-field,.tune-stage {border:1rpx solid var(--rule);border-radius:22rpx;padding:12rpx 16rpx}
+.tune-field,.tune-stage {background:var(--surface);border-radius:22rpx;padding:12rpx 16rpx}
 .tune-field text {display:block}
 .tune-field text:first-child {font-size:23rpx;color:var(--muted)}
 .pour-head {justify-content:space-between}
 
 .order-actions {display:flex;flex-wrap:wrap;gap:12rpx;margin-top:20rpx}
-.order-actions button {width:auto;margin:0;padding:12rpx 22rpx;font-size:26rpx}
-.order-tools {display:flex;gap:24rpx;margin-top:16rpx}
+.queue-header {display:flex;align-items:center;gap:14rpx;flex-wrap:wrap;margin-bottom:14rpx}
+.order-actions button {width:auto;flex:1 0 auto;margin:0;padding:14rpx 20rpx;font-size:26rpx}
+.order-actions button:not(.main) {color:var(--chip-ink);background:var(--surface)}
+.order-tools {display:flex;gap:24rpx;margin-left:auto}
 .order-tools button {width:auto;margin:0;padding:8rpx 4rpx;background:transparent;color:var(--muted);font-size:25rpx}
-.cup-finish {background:var(--surface);border-radius:var(--radius);padding:32rpx}
-.cup-finish .gallery-heading {padding:0;margin:0 0 32rpx}
+.cup-finish {border-radius:var(--radius);padding:32rpx}
+.cup-finish .gallery-heading {padding:0;margin:0 0 32rpx;background:transparent}
 .finish-dose {margin-top:12rpx;color:var(--muted);font-size:25rpx}
 .finish-links {display:flex;gap:12rpx}
 .finish-links button {flex:1;min-width:0}

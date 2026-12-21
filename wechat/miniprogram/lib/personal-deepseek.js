@@ -42,10 +42,14 @@ async function complete(messages, {timeout = 60000,maxTokens} = {}) {
     throw Error(errors[response.statusCode] || 'DeepSeek 未接受请求（HTTP '+response.statusCode+detail+'）。'+retry)
   }
   const body = response.data || {}, choice = body.choices && body.choices[0]
-  if (choice?.finish_reason === 'length') throw Error('DeepSeek 回复达到输出长度上限，结果已截断。请重新生成，可要求理由简短。')
   if (!choice || choice.finish_reason !== 'stop' || !choice.message || typeof choice.message.content !== 'string' || !choice.message.content.trim()) {
-    throw Error('DeepSeek 没有返回完整结果，请重试。')
+    const error = Error(choice?.finish_reason === 'length' ?
+      'DeepSeek 回复达到输出长度上限，结果已截断。请重新生成，可要求理由简短。' : 'DeepSeek 没有返回完整结果，请重试。')
+    // 只带回实际收到的正文，网络对象、鉴权头和推理内容都不进入拟方历史。
+    error.reply = {model:body.model || model,finish_reason:choice?.finish_reason}
+    if (typeof choice?.message?.content === 'string') error.reply.raw_reply = choice.message.content
+    throw error
   }
   return {content:choice.message.content,model:body.model || model,usage:body.usage || {}}
 }
-module.exports = {configured,saveKey,removeKey,complete}
+module.exports = {configured,saveKey,removeKey,complete,model}

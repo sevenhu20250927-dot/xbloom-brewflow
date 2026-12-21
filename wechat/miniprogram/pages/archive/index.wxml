@@ -1,0 +1,94 @@
+<view class="wrap archive">
+  <view class="gallery-heading tint tone-4">
+    <view class="gallery-copy">
+      <view class="kicker">{{review ? '产品迭代' : '我的微信账号'}} · 只读</view>
+      <view class="title">{{review && !target ? '已授权账号' : '云档案'}}</view>
+    </view>
+    <view class="gallery-art art-window art-records" aria-hidden="true">
+      <image class="art-image" src="/art/records.jpg" mode="widthFix"/>
+    </view>
+  </view>
+  <view wx:if="{{error}}" class="message error" role="alert">{{error}}<button class="quiet" bindtap="onShow">重新读取</button></view>
+  <block wx:if="{{review && !target}}">
+    <view class="sub">仅列出已授权 Seven 查看原始档案的账号。每次访问均会记录。</view>
+    <button wx:for="{{users}}" wx:key="account" class="entry tint tone-6" data-index="{{index}}" bindtap="chooseAccount" disabled="{{busy}}">
+      <view class="sub">更新于 {{item.when}} ›</view>
+      <view class="identifier">{{item.account}}</view>
+    </button>
+    <view wx:if="{{!busy && !error && !users.length}}" class="message">目前没有已授权的账号。</view>
+  </block>
+  <block wx:else>
+    <view wx:if="{{review}}" class="card tint tone-6">
+      <view class="sub">正在查看授权账号</view>
+      <view class="identifier">{{target}}</view>
+      <button size="mini" class="quiet" bindtap="onShow">切换账号</button>
+    </view>
+    <view class="sub">展开杯次原文可查看已同步的曲线、设备事件与蓝牙接收报文。历史豆卡上的余量是当时记录。</view>
+    <view wx:if="{{group}}" class="card tint tone-3">
+      <view class="name">{{group.title}}</view>
+      <view class="sub">{{group.id}} · 按记录时间排列</view>
+      <view wx:if="{{!group.beanId}}" class="sub">关联豆卡按最近留档名称标识，拟方时的豆卡见各版输入。</view>
+      <view class="row">
+        <button size="mini" class="quiet" bindtap="back" disabled="{{busy}}">返回列表</button>
+        <button wx:if="{{group.beanId}}" size="mini" class="primary" bindtap="beanOrders" disabled="{{busy}}">查看这袋豆的订单</button>
+      </view>
+    </view>
+    <block wx:else>
+      <view class="tabs">
+        <button wx:for="{{tabNames}}" wx:key="*this" class="{{index === tab ? 'primary' : 'quiet'}}" data-index="{{index}}" bindtap="chooseTab" disabled="{{busy}}">{{item}}</button>
+      </view>
+      <view class="sub">{{beanId ? '限豆卡 '+beanId+' · 点「订单」清除筛选' : '最近变更在前'}}</view>
+      <input class="field" placeholder="在本页查找名称、豆卡或订单编号" bindinput="search" value="{{query}}" disabled="{{busy}}"/>
+      <view wx:if="{{!busy && !error && !items.length}}" class="message">本页没有符合条件的记录。</view>
+    </block>
+    <view wx:for="{{group ? group.items : items}}" wx:key="key" class="card tint tone-{{index % 7}}">
+      <button bindtap="open" class="entry" data-key="{{item.key}}" disabled="{{busy}}" aria-expanded="{{raw && raw.key === item.key}}">
+        <view class="heading">{{item.title}}</view>
+        <view class="sub">{{item.meta}}</view>
+        <view wx:if="{{item.note}}" class="summary">{{item.note}}</view>
+        <view class="identifier">{{item.id}}</view>
+        <view class="action">{{group || tab === 2 ? (raw && raw.key === item.key ? '收起原文 −' : '查看原文 ＋') : '查看历史 ›'}}</view>
+      </button>
+      <block wx:if="{{raw && raw.key === item.key}}">
+        <block wx:if="{{raw.brewId}}">
+          <button class="primary" wx:if="{{!trace}}" bindtap="showTrace" loading="{{busy}}" disabled="{{busy}}">查看曲线与蓝牙报文</button>
+          <view wx:else class="trace">
+            <view class="row">
+              <button size="mini" class="quiet" bindtap="hideTrace" disabled="{{busy}}">收起过程记录</button>
+              <button wx:if="{{trace.pending}}" size="mini" class="quiet" bindtap="showTrace" disabled="{{busy}}">重新读取</button>
+            </view>
+            <view wx:if="{{trace.pending}}" class="message" role="status">本杯过程记录尚未同步齐全，以下仅显示已收到的部分。请稍后再读。</view>
+            <brew-chart wx:if="{{samples.length}}" samples="{{samples}}" show-summary="{{!trace.pending && sampleRange.total === samples.length}}"/>
+            <view wx:elif="{{!trace.pending}}" class="sub">{{raw.manual ? '全手冲未记录设备曲线。' : '云端未收到本杯曲线。旧杯只能补传原设备仍保留的采样。'}}</view>
+            <view wx:if="{{sampleRange.total > samples.length}}" class="row">
+              <button size="mini" class="quiet" data-kind="chart" data-offset="{{sampleRange.prev}}" disabled="{{busy || sampleRange.first === 1}}" bindtap="tracePage">上段</button>
+              <text class="sub">采样 {{sampleRange.first}}–{{sampleRange.last}} / {{sampleRange.total}}</text>
+              <button size="mini" class="quiet" data-kind="chart" data-offset="{{sampleRange.last}}" disabled="{{busy || sampleRange.last === sampleRange.total}}" bindtap="tracePage">下段</button>
+            </view>
+            <view wx:if="{{!trace.hasPackets && !trace.pending && !raw.manual}}" class="sub">云端没有本杯的蓝牙接收报文。旧版未保存的帧无法恢复。</view>
+            <view class="row">
+              <button wx:for="{{trace.tabs}}" wx:for-item="stream" wx:key="kind" size="mini" class="{{stream.kind === log.kind ? 'primary' : 'quiet'}}" data-kind="{{stream.kind}}" disabled="{{busy || !stream.count}}" bindtap="tracePage">{{stream.name}} · {{stream.count}}</button>
+            </view>
+            <block wx:if="{{log}}">
+              <view class="sub">{{log.title}} · 第 {{log.first}}–{{log.last}} 条，共 {{log.total}} 条</view>
+              <scroll-view class="trace-log" scroll-y><text class="raw" user-select>{{log.text}}</text></scroll-view>
+              <view wx:if="{{log.first > 1 || log.total > log.last}}" class="row">
+                <button size="mini" class="quiet" data-kind="{{log.kind}}" data-offset="{{log.prev}}" disabled="{{busy || log.first === 1}}" bindtap="tracePage">上一页</button>
+                <button size="mini" class="quiet" data-kind="{{log.kind}}" data-offset="{{log.last}}" disabled="{{busy || log.last === log.total}}" bindtap="tracePage">下一页</button>
+              </view>
+            </block>
+          </view>
+        </block>
+        <block wx:for="{{raw.parts}}" wx:for-item="part" wx:key="title">
+          <view class="section">{{part.title}}</view>
+          <text class="raw" user-select>{{part.text}}</text>
+        </block>
+      </block>
+    </view>
+  </block>
+  <view wx:if="{{busy}}" class="message" role="status">读取云档案中…</view>
+  <view wx:elif="{{!group}}" class="row">
+    <button wx:if="{{previous}}" class="quiet" bindtap="previous">上一页</button>
+    <button wx:if="{{more}}" class="quiet" bindtap="next">{{review && !target ? '继续载入' : '下一页'}}</button>
+  </view>
+</view>

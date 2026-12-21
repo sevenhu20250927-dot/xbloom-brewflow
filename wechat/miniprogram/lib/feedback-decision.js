@@ -112,7 +112,7 @@ function snapshot(cup) {
   return cup?.brew?.observations?.curve_snapshot
 }
 function badEvidence(cup) {
-  return cup?.brew?.status === 'completed' && cup.feedback?.verdict === 'bad' &&
+  return cup?.brew?.status === 'completed' && !cup.brew.observations?.curve_local_only && cup.feedback?.verdict === 'bad' &&
     cup.feedback.concentration === 'just' && !snapshot(cup)?.flags?.length
 }
 function baselineRatio(recipe) {
@@ -141,7 +141,8 @@ function route(key) {
   return null
 }
 function summary(cups) {
-  const eligible = cups.filter(c=>c.brew.status === 'completed' && ['good','ok','bad'].includes(c.feedback?.verdict) && !snapshot(c)?.flags?.length)
+  const eligible = cups.filter(c=>c.brew.status === 'completed' && !c.brew.observations?.curve_local_only &&
+    ['good','ok','bad'].includes(c.feedback?.verdict) && !snapshot(c)?.flags?.length)
   if (eligible.length < 3) return null
   const verdicts = {good:0,ok:0,bad:0}
   const defects = {sour:0,thin:0,bitter:0,astringent:0,muddy:0}
@@ -191,6 +192,9 @@ function feedbackDecision({cups = [],bean,mode,person_id,targetRatio,bypassMl = 
     return done('switch','required_structure',{skeleton:fixed,reset_anchor:true})
   }
   if (aged && (baseRatio !== 13 || baseBypass !== 40)) return done('ratio','aged_water_structure',{axis:'water'})
+  if (cup.brew.observations?.curve_local_only && ['bad','ok'].includes(f?.verdict)) {
+    return done('keep','curve_on_original_device',{userMessage:'上杯曲线仅在原设备，先保留原方，按品评人工核对调整。'})
+  }
   if (!f?.verdict) return done('keep',f ? 'legacy_feedback' : 'no_feedback')
   if (!['just','strong','weak'].includes(f.concentration)) return done('keep','incomplete_feedback')
   if (f.concentration !== 'just') {
@@ -220,7 +224,7 @@ function feedbackDecision({cups = [],bean,mode,person_id,targetRatio,bypassMl = 
     return done('stop','failed_after_switch',{userMessage:'这支豆连续两杯评价不行，换骨架后仍未改善，建议停止试调。'})
   const repeated = f.verdict === 'ok' && prior?.feedback?.verdict === 'ok' &&
     prior.feedback.concentration === 'just' && ['same','worse'].includes(f.improvement) &&
-    current && prior.recipe?.skeleton === current && !priorCurve?.flags?.length &&
+    current && prior.recipe?.skeleton === current && !prior.brew.observations?.curve_local_only && !priorCurve?.flags?.length &&
     key === defectKey(prior.feedback) && key.split('+').every(k=>detail[k] === prior.feedback.defect_detail?.[k])
   const direction = f.verdict === 'ok' ? f.direction : null
   if (direction === 'less' || direction === 'more') {

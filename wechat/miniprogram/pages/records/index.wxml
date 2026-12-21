@@ -1,5 +1,5 @@
 <view class="records">
-  <view class="gallery-heading">
+  <view class="gallery-heading {{detail ? 'tint' : ''}} {{detail.group}}">
     <view class="gallery-copy">
       <view wx:if="{{detail}}" class="kicker">{{detail.status}}</view>
       <view class="headline">{{detail ? detail.bean : '冲煮记录'}}</view>
@@ -14,15 +14,17 @@
   <view wx:if="{{loading}}">正在读取记录…</view>
   <block wx:elif="{{!detail}}">
     <view wx:if="{{busy}}" class="message">{{busy}}…</view>
-    <button wx:for="{{rows}}" wx:key="id" class="row" data-id="{{item.id}}" bindtap="openRow" disabled="{{!!busy}}">
-      <text>{{item.name}}</text><text class="sub">{{item.when}} · {{item.statusLabel}}</text>
+    <button wx:for="{{rows}}" wx:key="id" class="row tint {{item.group}}" data-id="{{item.id}}" bindtap="openRow" disabled="{{!!busy}}">
+      <view class="record-head"><text class="sub">{{item.when}}</text><text class="status-pill">{{item.statusLabel}}</text></view>
+      <view class="heading">{{item.name}}</view>
     </button>
     <view wx:if="{{!rows.length && !error}}" class="message">还没有冲煮记录。</view>
     <button wx:if="{{error}}" bindtap="reload">重新读取</button>
   </block>
   <block wx:else>
+    <view wx:if="{{isOperator && detail.originalDeviceOnly}}" class="message">请在原设备核对本杯结果，再同步到这里，避免重复扣豆。</view>
     <button wx:if="{{isOperator && (detail.canReconcile || detail.failedOrder)}}" class="main" bindtap="reconcileCup" disabled="{{!!busy}}">{{detail.failedOrder ? '处理失败订单' : '核对本杯结果'}}</button>
-    <view wx:if="{{canTaste}}" class="panel">
+    <view wx:if="{{canTaste}}" class="panel tint tone-0">
       <view class="record-head">
         <view class="heading">品饮记录</view>
         <button wx:if="{{!tasteOpen && !archived}}" class="taste-action" bindtap="openTaste">{{tasteWords.length ? '编辑' : (olderTaste ? '补充品饮' : '写品饮')}}</button>
@@ -76,8 +78,9 @@
         <view wx:if="{{olderTaste.next}}" class="sub">下次 · {{olderTaste.next}}</view>
       </view>
     </view>
-    <view wx:if="{{recipe}}" class="panel">
+    <view wx:if="{{recipe}}" class="panel tint tone-1">
       <view class="heading">本杯配方</view>
+      <view wx:if="{{detail.legacyDraft}}" class="sub">早期草稿未留存，以下为审核配方。</view>
       <view wx:if="{{recipe.title}}" class="recipe-name">{{recipe.title}}</view>
       <view class="recipe-summary"><text wx:if="{{recipe.skeleton}}">骨架 {{recipe.skeleton}} · </text>粉量 {{recipe.payload.doseGrams}} g · 过粉水 {{recipe.payload.recipe.grandWater}} ml</view>
       <view wx:if="{{recipe.mode === 'xbloom'}}" class="sub">研磨 {{recipe.payload.recipe.grinderSize}} 档 · {{recipe.payload.recipe.rpm}} RPM</view>
@@ -85,16 +88,24 @@
       <view wx:if="{{detail.dripper}}" class="sub">{{detail.dripper}}</view>
       <view wx:if="{{recipe.payload}}" class="pour-list">
         <view wx:if="{{recipe.payload.recipe.pours.length}}" class="pour-row pour-labels"><text>段</text><text>水量</text><text>水温</text><text>流速</text><text>驻留</text></view>
-        <view class="pour-row" wx:for="{{recipe.payload.recipe.pours}}" wx:key="index"><text>{{index+1}}</text><text>{{item.volume}} ml</text><text>{{item.temperature}} ℃</text><text>{{item.flowRate}} ml/s</text><text>{{item.pausing}} s</text></view>
+        <view class="pour-row" wx:for="{{recipe.payload.recipe.pours}}" wx:key="index"><text class="stage-number tone-{{index % 7}}">{{index+1}}</text><text>{{item.volume}} ml</text><text>{{item.temperature}} ℃</text><text>{{item.flowRate}} ml/s</text><text>{{item.pausing}} s</text></view>
         <view class="bypass-row"><text>旁通</text><text>{{recipe.payload.bypassMl > 0 ? recipe.payload.bypassMl + ' ml · ' + (recipe.payload.bypassTempC != null ? recipe.payload.bypassTempC + ' ℃' : '水温未记录') : '关闭'}}</text></view>
       </view>
     </view>
-    <view wx:if="{{isOperator}}" class="panel">
+    <view wx:if="{{isOperator}}" class="panel tint tone-2">
       <view class="heading">冲煮曲线</view>
-      <brew-chart wx:if="{{samples.length}}" samples="{{samples}}" show-summary="{{true}}"/>
-      <view wx:else class="sub">本杯没有曲线采样。</view>
+      <view wx:if="{{detail.traceError}}" class="error" role="alert">{{detail.traceError}}</view>
+      <view wx:if="{{detail.curveLocalOnly}}" class="sub">旧杯{{samples.length ? '曲线判读摘要' : '曲线记录'}}尚未补齐，请在原设备联网同步。未保存的数据无法恢复。</view>
+      <brew-chart wx:if="{{samples.length}}" samples="{{samples}}" show-summary="{{!detail.traceError && sampleRange.total === samples.length}}"/>
+      <view wx:elif="{{!detail.traceError && !detail.curveLocalOnly}}" class="sub">本杯没有曲线采样。</view>
+      <view wx:if="{{sampleRange.total > samples.length}}" class="record-head">
+        <button size="mini" data-kind="samples" data-offset="{{sampleRange.prev}}" disabled="{{sampleRange.first === 1}}" bindtap="tracePage">上段</button>
+        <text class="sub">采样 {{sampleRange.first}}–{{sampleRange.last}} / {{sampleRange.total}}</text>
+        <button size="mini" data-kind="samples" data-offset="{{sampleRange.last}}" disabled="{{sampleRange.last === sampleRange.total}}" bindtap="tracePage">下段</button>
+      </view>
+      <button wx:if="{{detail.traceError && !tasteOpen && !experience}}" class="quiet" data-id="{{detail.id}}" bindtap="openRow" disabled="{{!!busy}}">重新读取本杯</button>
     </view>
-    <view wx:if="{{recipe || isOperator}}" class="panel folds">
+    <view wx:if="{{recipe || isOperator}}" class="panel folds tint tone-3">
       <block wx:if="{{recipe}}">
         <button class="fold" data-section="recipe" bindtap="toggleSection" aria-expanded="{{section === 'recipe'}}"><text>配方依据与细节</text><text class="fold-mark">{{section === 'recipe' ? '−' : '＋'}}</text></button>
         <view wx:if="{{section === 'recipe'}}" class="fold-body">
@@ -111,8 +122,16 @@
         <view wx:if="{{section === 'process'}}" class="fold-body">
           <view wx:if="{{detail.completion}}">{{detail.completion}}</view>
           <view wx:if="{{detail.note}}" class="sub">{{detail.note}}</view><view>登记耗豆 · {{detail.consumption}}</view>
-          <button wx:if="{{events.length}}" class="quiet" bindtap="toggleEvents">{{showEvents ? '收起' : '查看'}}设备事件</button>
-          <block wx:if="{{showEvents}}"><view class="line sub" wx:for="{{events}}" wx:key="index">{{item.message || item.status || item.type}}{{item.code != null ? ' · ' + item.code : ''}}{{item.reason ? ' · ' + item.reason : ''}}</view></block>
+          <view wx:if="{{detail.traceError}}" class="sub">{{detail.traceError}}</view>
+          <button wx:if="{{events.total}}" class="quiet" bindtap="toggleEvents">{{showEvents ? '收起' : '查看'}}设备事件 · {{events.total}} 条</button>
+          <block wx:if="{{showEvents}}">
+            <view class="line sub" wx:for="{{events.items}}" wx:key="index">{{item.message || item.status || item.type}}{{item.code != null ? ' · ' + item.code : ''}}{{item.reason ? ' · ' + item.reason : ''}}</view>
+            <view wx:if="{{events.total > events.items.length}}" class="record-head">
+              <button size="mini" data-kind="events" data-offset="{{events.prev}}" disabled="{{events.first === 1}}" bindtap="tracePage">上一页</button>
+              <text class="sub">{{events.first}}–{{events.last}} / {{events.total}}</text>
+              <button size="mini" data-kind="events" data-offset="{{events.last}}" disabled="{{events.last === events.total}}" bindtap="tracePage">下一页</button>
+            </view>
+          </block>
         </view>
       </block>
       <block wx:if="{{isOperator}}">

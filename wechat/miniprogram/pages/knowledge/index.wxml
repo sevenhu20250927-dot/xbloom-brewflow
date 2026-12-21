@@ -11,16 +11,16 @@
   <view wx:if="{{busy}}" class="muted">正在处理…</view>
   <block wx:if="{{allowed}}">
     <button wx:if="{{canUpgrade && !historyView && !editing}}" size="mini" disabled="{{busy}}" bindtap="upgrade">启用经验库 v1.9.9</button>
-    <view wx:if="{{historyView === 'list'}}" class="card">
+    <view wx:if="{{historyView === 'list'}}" class="card tint tone-0">
       <view class="name">版本历史</view>
       <button size="mini" disabled="{{busy}}" bindtap="load">返回编辑器</button>
-      <button class="paragraph" wx:for="{{historyItems}}" wx:key="revision" disabled="{{busy}}" data-revision="{{item.revision}}" bindtap="showVersion">
+      <button class="paragraph tone-{{index % 7}}" wx:for="{{historyItems}}" wx:key="revision" disabled="{{busy}}" data-revision="{{item.revision}}" bindtap="showVersion">
         <view>{{item.title}}{{index === 0 ? ' · 当前版' : ''}}</view>
         <view class="muted">{{item.editor}} {{item.time}}</view><view wx:if="{{item.note}}">{{item.note}}</view>
       </button>
       <button wx:if="{{historyMore}}" size="mini" disabled="{{busy}}" data-more="1" bindtap="historyPage">更早版本</button>
     </view>
-    <view wx:elif="{{historyView === 'detail'}}" class="card">
+    <view wx:elif="{{historyView === 'detail'}}" class="card tint tone-0">
       <view class="name">{{selected.title}}</view>
       <view class="muted">{{selected.editor}} {{selected.time}}</view>
       <view wx:if="{{selected.note}}">{{selected.note}}</view>
@@ -41,7 +41,7 @@
       </block>
       <text wx:else class="passage" selectable>{{versionText}}</text>
     </view>
-    <view wx:elif="{{editing}}" class="card">
+    <view wx:elif="{{editing}}" class="card tint tone-0">
       <view class="name">{{preview ? '核对本次修改' : (before ? '编辑段落' : '新增段落')}}</view>
       <block wx:if="{{preview}}">
         <view class="section">原文</view><text class="passage" selectable>{{before || '（新增）'}}</text>
@@ -57,16 +57,16 @@
       </block>
     </view>
     <block wx:else>
-      <view class="card">
+      <view class="card tint tone-0">
         <picker range="{{sections}}" value="{{section}}" bindchange="pickSection"><view class="field">{{sections[section]}} ›</view></picker>
         <input class="field" value="{{query}}" placeholder="搜索经验，如「五段提 E」" bindinput="search"/>
         <view class="row"><button size="mini" disabled="{{busy}}" bindtap="add">新增段落</button>
           <button size="mini" disabled="{{busy}}" bindtap="historyPage">版本历史</button>
           <button wx:if="{{revision}}" size="mini" disabled="{{busy}}" bindtap="restore">恢复上一版</button></view>
       </view>
-      <view class="card">
+      <view class="card tint tone-1">
         <view wx:if="{{!rows.length}}" class="muted">没有匹配的段落</view>
-        <button wx:for="{{rows}}" wx:key="index" class="paragraph" data-index="{{item.index}}" bindtap="edit" disabled="{{busy}}">{{item.excerpt}}</button>
+        <button wx:for="{{rows}}" wx:key="index" class="paragraph tone-{{index % 7}}" data-index="{{item.index}}" bindtap="edit" disabled="{{busy}}">{{item.excerpt}}</button>
       </view>
     </block>
   </block>

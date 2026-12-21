@@ -1,5 +1,5 @@
 const BrewFlow = require('../../lib/flow-series')
-const colors = ['#546e7b','#806050']
+const colors = {water:'#657b66',cup:'#965e55',flow:'#94aaad'}
 const isWeight = n => Number.isFinite(n) && n >= 0 && n <= 2000
 const clock = t => Math.floor(t/60) + ':' + ('0' + t%60).slice(-2)
 
@@ -73,7 +73,7 @@ function draw(ctx,width,height,rows) {
     ctx.strokeStyle = '#a9c5d2'; ctx.stroke()
     if ([top,(top+bottom)/2,bottom].every(tick => Math.abs(zero-tick)>12)) label('0',right+4,zero+3)
   }
-  ctx.fillStyle = '#94aab3'
+  ctx.fillStyle = colors.flow
   BrewFlow.drawBars(chart.points, x, v => y(v,low,high), (left,top,w,h) => ctx.fillRect(left,top,w,h))
   let stage = 0
   ctx.setLineDash([2,4])
@@ -85,13 +85,14 @@ function draw(ctx,width,height,rows) {
       label('段'+stage,Math.min(x(row.t)+2,right-16),top-5)
     }
   }
-  ;['water','cup'].forEach((field,index) => {
+  // 分段标记用点线，两条数据曲线都用实线，缺测仍然断开。
+  ctx.setLineDash([])
+  for (const field of ['water','cup']) {
     const valueY = v => y(v,0,grams)
     let prev = null
     ctx.lineWidth = 2
-    ctx.strokeStyle = colors[index]
-    ctx.fillStyle = colors[index]
-    ctx.setLineDash(index === 0 ? [5,3] : [])
+    ctx.strokeStyle = colors[field]
+    ctx.fillStyle = colors[field]
     ctx.beginPath()
     const dots = []
     let length = 0
@@ -112,8 +113,7 @@ function draw(ctx,width,height,rows) {
     for (const point of dots) {
       ctx.beginPath(); ctx.arc(x(point.t),valueY(point[field]),1.8,0,2*Math.PI); ctx.fill()
     }
-  })
-  ctx.setLineDash([])
+  }
 }
 
 Component({

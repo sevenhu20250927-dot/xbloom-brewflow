@@ -1,0 +1,11 @@
+.archive .tabs {display:flex;gap:10rpx;margin-top:18rpx}
+.tabs button {flex:1;font-size:25rpx;padding:14rpx 0}
+.archive .entry {width:100%;text-align:left;border-radius:var(--radius);margin-top:18rpx}
+.archive .card .entry {background:transparent;padding:0;margin:0}
+.archive .identifier {color:var(--muted);word-break:break-all;font:22rpx/1.6 monospace;margin:6rpx 0}
+.archive .action {text-align:right;color:var(--chip-ink);font-size:25rpx}
+.summary {color:var(--ink);margin:8rpx 0}
+.trace .row,.trace .sub {margin:12rpx 0}
+.trace button {font-size:24rpx;padding:12rpx 18rpx}
+.trace-log {max-height:500rpx}
+.raw {display:block;padding:18rpx;margin-top:12rpx;background:var(--surface);border-radius:18rpx;font:24rpx/1.6 monospace;white-space:pre-wrap;word-break:break-all}

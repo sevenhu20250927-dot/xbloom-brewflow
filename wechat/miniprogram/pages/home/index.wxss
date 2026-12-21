@@ -1,10 +1,14 @@
 .home {box-sizing:border-box;max-width:850px;margin:0 auto;padding:24rpx}
-.home .cover,.home .gallery-heading {box-sizing:border-box;height:216rpx;margin:0 0 22rpx}
-.home .gallery-heading {background:var(--linen);box-shadow:inset 0 0 0 2rpx var(--canvas)}
-.home .kicker {margin-bottom:8rpx}
+.home .cover,.home .gallery-heading {box-sizing:border-box;height:216rpx;margin:0 0 20rpx}
+.home .gallery-heading {height:152rpx;background:var(--wash);padding:16rpx 24rpx 16rpx 38rpx;gap:20rpx}
+.home .kicker,.home .headline,.entry-arrow {color:var(--chip-ink)}
+.home .kicker {font-size:23rpx;margin-bottom:4rpx}
+.home .headline {font-size:41rpx;letter-spacing:2rpx}
+.entry-arrow {font:36rpx/1 var(--sans);opacity:.76}
+.entry-image {display:block;width:100%;height:120rpx}
 .pressed {opacity:.84}
 .credit {color:var(--ink);font-size:23rpx;line-height:1.55;text-align:center;padding:4rpx 0 20rpx}
-.home .cover {position:relative;padding-right:30%;gap:18rpx}
+.home .cover {position:relative;padding-left:22rpx;padding-right:30%;gap:18rpx;background:var(--surface)}
 .home .cover-photo {width:172rpx}
 .cover-portrait {position:absolute;top:0;right:0;bottom:0;width:30%;overflow:hidden}
 .cover-portrait image {display:block;width:100%;height:100%}

@@ -89,7 +89,7 @@ function finish(s,reason,confirmed) {
   const state = confirmed ? (run.rinse ? 'rinse_done' : 'ended') : 'unconfirmed'
   const message = confirmed ? (run.rinse ? '已观察到放水及设备停止，请倒掉润纸水。' : '机器已结束本次程序，曲线已封存。')
     : s.fault || s.waterBlock || '本次操作结果未确认，请查看机器；不会自动重试。'
-  if (!s.closed) status(s,state,message,{reason,waterGain:run.waterGain})
+  if (!s.closed) status(s,state,message,{reason,waterGain:run.waterGain,lowWater:!!run.lowWater})
   if (run.ondone) run.ondone()
 }
 function closeSession(s,message) {
@@ -103,6 +103,18 @@ function closeSession(s,message) {
   if (session === s) session = null
 }
 function observeWater(s,e) {
+  // A low tank reading can precede more pours and a normal program end.
+  // Keep observing this cup, including the operator's ability to stop it.
+  const run = s.run
+  if (run && !run.ended && !run.rinse && e.state !== 'no_water' && typeof e.waterOk === 'boolean') {
+    const low = !e.waterOk
+    if (low !== !!run.lowWater) {
+      run.lowWater = low
+      emit(s,'diagnostic',{status:low ? 'water_low' : 'water_recovered',
+        message:low ? '水箱水位偏低' : '水箱水位已恢复',code:e.code,rawHex:e.rawHex})
+    }
+    return
+  }
   if (e.state === 'no_water' || e.waterOk === false) {
     s.lastLow = s.seq
     s.armed = false
@@ -238,7 +250,18 @@ async function connect(deviceId,onEvent = () => {}) {
   s.onValue = event => {
     if (s !== session || event.deviceId !== s.id || String(event.characteristicId).toLowerCase() !== p.NOTIFY ||
         String(event.serviceId).toLowerCase() !== p.SERVICE) return
-    decode(event.value).forEach(e => observe(s,e))
+    // 分包按最后一个通知到达的时刻记录。同一通知中的结束帧须先入档，再触发结算。
+    const at = Date.now()
+    for (const e of decode(event.value)) {
+      // 0x49 的载荷包含序列号。短帧或异常标记可能被解为 unknown，诊断事件也须去掉原文。
+      if (e.kind === 'info' || (e.code & 0xff) === 0x49) {
+        observe(s,{...e,rawHex:undefined})
+        continue
+      }
+      const run = s.run
+      if (run?.onPacket && !run.ended && e.rawHex) run.onPacket({at,code:e.code,rawHex:e.rawHex})
+      observe(s,e)
+    }
   }
   s.onConnection = event => {
     if (event.deviceId === s.id && !event.connected) closeSession(s,'连接已断开，请核对面板。')
@@ -319,11 +342,11 @@ async function stage(s,payload,mode,rinse = false) {
   s.run = null
   status(s,'armed',rinse ? '润纸配方已装载' : '配方已装载，等待确认启动')
 }
-async function launch(s) {
+async function launch(s,onPacket) {
   if (!s.armed || s.run || s.state !== 'armed') throw Error('必须先在本连接内完成配方装载')
   s.armed = false
   const now = Date.now()
-  const run = {rinse:s.isRinse,stage:0,pours:s.pours,target:s.pours[0].volume,origin:null,
+  const run = {rinse:s.isRinse,onPacket,stage:0,pours:s.pours,target:s.pours[0].volume,origin:null,
     waterFirst:s.water === 0 && now-s.waterAt < 1500 ? 0 : null,waterGain:0,
     updated:now,read:now,planned:now,high:{waterMl:-1,cupG:-1}}
   s.run = run
@@ -344,7 +367,7 @@ async function launch(s) {
   return run
 }
 const load = (payload,mode = 'xbloom') => exclusive(s => stage(s,payload,mode))
-const start = () => exclusive(async s => { await launch(s) })
+const start = onPacket => exclusive(async s => { await launch(s,onPacket) })
 async function rinse(ml = 50) {
   const run = await exclusive(async s => {
     await stage(s,p.rinsePayload(ml),'grind_own',true)

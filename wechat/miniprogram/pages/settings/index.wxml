@@ -1,5 +1,5 @@
 <view class="wrap">
-  <view class="gallery-heading">
+  <view class="gallery-heading {{!section ? 'tint tone-0' : ''}}">
     <view class="gallery-copy">
       <view class="title">{{title}}</view>
     </view>
@@ -7,20 +7,89 @@
       <image class="art-image" src="/art/settings.jpg" mode="widthFix"/>
     </view>
   </view>
-  <block wx:if="{{!section}}">
-    <view class="card settings-links">
-      <navigator url="/pages/settings/index?section=ai">AI 设置 <text>›</text></navigator>
-      <navigator url="/pages/menu/index?section=preferences">用户口味偏好 <text>›</text></navigator>
+  <view wx:if="{{!section}}" class="settings-links">
+    <navigator class="setting-link tint tone-1" url="/pages/settings/index?section=ai">
+      <view class="setting-icon icon-ai" aria-hidden="true"></view>
+      <view>AI 设置<view class="sub">个人 DeepSeek</view></view>
+      <text aria-hidden="true">›</text>
+    </navigator>
+    <navigator class="setting-link tint tone-2" url="/pages/menu/index?section=preferences">
+      <view class="setting-icon icon-taste" aria-hidden="true"></view>
+      <view>用户口味偏好<view class="sub">过粉比、旁通与个人提示词</view></view>
+      <text aria-hidden="true">›</text>
+    </navigator>
+    <navigator class="setting-link tint tone-3" url="/pages/equipment/index?kind=grinders">
+      <view class="setting-icon icon-mills" aria-hidden="true"></view>
+      <view>磨豆机管理<view class="sub">磨豆机与拟方规则</view></view>
+      <text aria-hidden="true">›</text>
+    </navigator>
+    <navigator class="setting-link tint tone-4" url="/pages/equipment/index?kind=drippers">
+      <view class="setting-icon icon-drippers" aria-hidden="true"></view>
+      <view>滤杯管理<view class="sub">滤杯与拟方规则</view></view>
+      <text aria-hidden="true">›</text>
+    </navigator>
+    <navigator class="setting-link tint tone-5" url="/pages/settings/index?section=machine">
+      <view class="setting-icon icon-machine" aria-hidden="true"></view>
+      <view>xBloom 连接<view class="sub">自动连接与设备记忆</view></view>
+      <text aria-hidden="true">›</text>
+    </navigator>
+    <navigator class="setting-link tint tone-6" url="/pages/settings/index?section=knowledge">
+      <view class="setting-icon icon-library" aria-hidden="true"></view>
+      <view>经验库<view class="sub">冲煮骨架与版本管理</view></view>
+      <text aria-hidden="true">›</text>
+    </navigator>
+    <navigator wx:if="{{privateMode}}" class="setting-link tint tone-0" url="/pages/settings/index?section=archive">
+      <view class="setting-icon icon-archive" aria-hidden="true"></view>
+      <view>个人云档案<view class="sub">换机恢复、同步状态与查看授权</view></view>
+      <text aria-hidden="true">›</text>
+    </navigator>
+  </view>
+  <view wx:if="{{section === 'archive' && privateMode}}" class="archive">
+    <view class="card tint tone-4">
+      <view class="name">换机备份</view>
+      <view wx:if="{{archive.enabled}}" class="sub">按微信账号自动同步{{scope}}。换机后用同一微信联网打开，可恢复已同步的记录。离线时先存本机。</view>
+      <view class="sub">旧杯只能补传原设备仍保留的数据。含序列号的设备信息帧不上传。蓝牙配对和 API Key 仅留在原设备。当前豆量在「库存管理」单独同步。</view>
+      <view wx:if="{{archive.enabled}}" class="progress">
+        <view wx:if="{{archive.pending || archive.conflicts}}">待同步 {{archive.pending}} 条，其中 {{archive.conflicts}} 条需核对</view>
+        <view wx:elif="{{archive.last && !error && !busy}}">已同步</view>
+        <view wx:if="{{archive.last}}" class="sub">上次同步 · {{archive.last}}</view>
+        <view wx:else class="sub">尚无同步确认</view>
+      </view>
+      <view wx:elif="{{archive}}">云档案暂未启用</view>
+      <view wx:if="{{error}}" class="error" role="alert">{{error}}</view>
+      <button wx:if="{{!archive || archive.enabled}}" class="primary" disabled="{{busy}}" loading="{{busy}}" bindtap="retryArchive">{{error ? '重试同步' : '立即同步'}}</button>
+      <navigator wx:if="{{archive.enabled}}" url="/pages/archive/index">只读查看我的云档案 ›</navigator>
     </view>
-    <view class="card settings-links">
-      <navigator url="/pages/equipment/index?kind=grinders">磨豆机管理 <text>›</text></navigator>
-      <navigator url="/pages/equipment/index?kind=drippers">滤杯管理 <text>›</text></navigator>
-      <navigator url="/pages/settings/index?section=machine">xBloom 连接 <text>›</text></navigator>
+    <view wx:if="{{archive.items.length}}" class="card tint tone-1">
+      <view class="name">核对两端的更改</view>
+      <view class="sub">仅列出不同字段。选择后整条记录以选定版本为准。</view>
+      <block wx:for="{{archive.items}}" wx:key="*this">
+        <button class="quiet" bindtap="compare" data-index="{{index}}" disabled="{{busy}}">{{item}} · {{comparison && comparison.index === index ? '收起' : '比较'}}</button>
+        <block wx:if="{{comparison && comparison.index === index}}">
+          <view class="sub">本机</view><text class="raw" user-select>{{comparison.local}}</text>
+          <view class="sub">云端</view><text class="raw" user-select>{{comparison.cloud}}</text>
+          <view class="sub" wx:if="{{comparison.cloudOnly}}">云端记录不可覆盖。使用云端版本后，本机原记录另存副本。</view>
+          <view class="row">
+            <button wx:if="{{!comparison.cloudOnly}}" size="mini" data-choice="local" bindtap="resolve" disabled="{{busy}}">使用本机</button>
+            <button size="mini" data-choice="cloud" bindtap="resolve" disabled="{{busy}}">使用云端</button>
+          </view>
+        </block>
+      </block>
     </view>
-    <view class="card settings-links"><navigator url="/pages/settings/index?section=knowledge">经验库 <text>›</text></navigator></view>
-  </block>
+    <view wx:if="{{archive.enabled}}" class="card tint tone-3">
+      <view class="name">授权 Seven 查看</view>
+      <view class="sub">默认关闭。授权后，Seven 可为产品迭代只读查看本账号上述全部档案，包括曲线、设备事件、蓝牙接收报文和今后同步的记录。系统记录访问者、时间和查看范围。</view>
+      <view class="sub">可随时撤回。撤回后停止后续查看，个人备份保留。</view>
+      <button wx:if="{{archive.sharing === true}}" disabled="{{busy}}" bindtap="changeSharing">已授权 · 撤回授权</button>
+      <button wx:elif="{{archive.sharing === false}}" disabled="{{busy}}" bindtap="changeSharing">未授权 · 授权查看</button>
+      <view wx:else class="sub">暂时无法确认授权状态</view>
+    </view>
+    <view wx:if="{{archive.canReview}}" class="card tint tone-6">
+      <navigator url="/pages/archive/index?review=1">产品迭代 · 只读查看已授权账号 ›</navigator>
+    </view>
+  </view>
   <block wx:if="{{section === 'ai'}}">
-  <view class="card"><view class="name">个人 DeepSeek</view>
+  <view class="card tint tone-0"><view class="name">个人 DeepSeek</view>
     <view class="muted">{{configured?'本机已保存个人 Key':'尚未配置个人 Key'}}。费用计入这个 Key 的账户。更换手机后需要重新填写。</view>
     <view class="muted">请从 DeepSeek 开放平台（platform.deepseek.com）的「API keys」复制完整密钥。已隐藏为星号的密钥请重新创建。</view>
     <form wx:if="{{resetForm}}" bindsubmit="save">
@@ -30,15 +99,15 @@
     <button wx:if="{{configured}}" bindtap="clear" disabled="{{busy}}">清除本机 Key</button>
     <view wx:if="{{notice}}" class="muted" role="status">{{notice}}</view><view wx:if="{{error}}" class="error">{{error}}</view>
   </view>
-  <view class="muted">AI 拟方会把本杯豆卡和相关品饮资料发送给 DeepSeek。拍袋识别会发送你选中的照片。本地规则可离线拟方。</view>
+  <view class="card tint tone-1 muted">AI 拟方会把本杯豆卡和相关品饮资料发送给 DeepSeek。拍袋识别会发送你选中的照片。本地规则可离线拟方。</view>
   </block>
-  <view wx:if="{{section === 'machine'}}" class="card"><view class="name">xBloom 连接</view>
+  <view wx:if="{{section === 'machine'}}" class="card tint tone-5"><view class="name">xBloom 连接</view>
     <view wx:if="{{savedMachine}}" class="muted">已记住 {{savedMachine.name}}，准备制作时会自动连接。</view>
     <view wx:elif="{{!machineError}}" class="muted">尚未记住机器。首次在制作台连接成功后，下次会自动连接。</view>
     <button wx:if="{{savedMachine}}" size="mini" bindtap="forgetMachine">清除已记住的机器</button>
     <view wx:if="{{machineError}}" class="error" role="alert">{{machineError}}</view>
   </view>
-  <view wx:if="{{section === 'knowledge'}}" class="card"><view class="name">经验库</view>
+  <view wx:if="{{section === 'knowledge'}}" class="card tint tone-6"><view class="name">经验库</view>
     <navigator url="/guide/index">七套冲煮骨架选型图 · v1.9.7 ›</navigator>
     <navigator wx:if="{{canEdit}}" url="/pages/knowledge/index">经验库管理 ›</navigator>
     <button size="mini" bindtap="copyBinding">复制我的账号绑定码</button>

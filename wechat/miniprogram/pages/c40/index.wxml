@@ -4,11 +4,13 @@
   <block wx:else>
     <view class="gallery-heading"><view class="gallery-copy">
       <view class="kicker">{{orderTitle}}</view><view class="headline">自研磨 + xBloom 冲煮</view>
-    </view></view>
-    <view class="panel">
+    </view>
+      <view class="gallery-art art-window art-studio" aria-hidden="true"><image class="art-image" src="/art/studio.jpg" mode="widthFix"/></view>
+    </view>
+    <view class="panel tint tone-0">
       <view class="heading">这杯用哪款磨豆机？</view>
       <view class="model-list">
-        <button wx:for="{{grinders}}" wx:key="id" data-id="{{item.id}}" class="{{grinderId === item.id && !adding ? 'main' : ''}}" aria-pressed="{{grinderId === item.id && !adding}}" disabled="{{busy}}" bindtap="chooseGrinder">{{item.name}}</button>
+        <button wx:for="{{grinders}}" wx:key="id" data-id="{{item.id}}" class="{{grinderId === item.id && !adding ? 'main' : 'quiet'}}" aria-pressed="{{grinderId === item.id && !adding}}" disabled="{{busy}}" bindtap="chooseGrinder">{{item.name}}</button>
         <button wx:if="{{!adding}}" disabled="{{busy}}" bindtap="openAdd">＋ 添加磨豆机</button>
       </view>
       <block wx:if="{{adding}}">
@@ -17,7 +19,7 @@
         <view class="model-list"><button class="main" disabled="{{busy || !addName}}" bindtap="saveGrinder">保存磨豆机</button><button disabled="{{busy}}" bindtap="cancelAdd">取消</button></view>
       </block>
     </view>
-    <view wx:if="{{model && !adding}}" class="panel">
+    <view wx:if="{{model && !adding}}" class="panel tint tone-1">
       <block wx:if="{{model === 'c40'}}">
         <view class="heading">调节轴</view>
         <radio-group class="axles" bindchange="chooseAxle">

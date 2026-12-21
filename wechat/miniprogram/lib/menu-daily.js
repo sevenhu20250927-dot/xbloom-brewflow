@@ -4,7 +4,7 @@ const {roastAgeDays} = require('./plan-contract')
 const MIN_GRAMS = 8        // 与 canOrder 同一个门槛
 
 function byName(a,b) {
-  return [a.roaster,a.name].join(' ').localeCompare([b.roaster,b.name].join(' '))
+  return [a.roaster,a.name].join(' ').localeCompare([b.roaster,b.name].join(' '),'zh-CN')
 }
 
 // 按豆龄排序。order='old' 老豆在前，'new' 新豆在前。
@@ -56,7 +56,7 @@ const processes = [
 const methods = processes.slice(1).reverse()
 const processOptions = processes.map(({key,label})=>({key,label})).concat({key:'other',label:'其他'})
 function category(bean) {
-  const method = bean.process || ''
+  const method = bean?.process || ''
   // 厌氧日晒等复合工艺归入特殊，保留豆卡上的完整处理法。
   return methods.find(item=>item.pattern.test(method)) || {key:'other',label:method}
 }
@@ -78,4 +78,4 @@ function stockSummary(rows) {
   return rows.length+' 张豆卡 · 余 '+Math.round(grams*10)/10+' g'
 }
 const bucketDay = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0,10)
-module.exports = {MIN_GRAMS,byAge,ageBand,ageOptions,stockBar,bucketDay,beanCard,stockSummary,matchesBean,processOptions}
+module.exports = {MIN_GRAMS,byAge,ageBand,ageOptions,stockBar,bucketDay,beanCard,stockSummary,matchesBean,processOptions,category}

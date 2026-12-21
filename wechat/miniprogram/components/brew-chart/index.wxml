@@ -9,8 +9,8 @@
     <view class="key"><view class="swatch water"/><text>累计注水 ≈g</text></view>
   </view>
   <view class="plot">
-    <canvas id="chart" type="2d" class="canvas" aria-label="出杯流速柱状图，叠加杯中液重实线与累计注水虚线"></canvas>
+    <canvas id="chart" type="2d" class="canvas" aria-label="灰青柱为出杯流速，豆沙红实线为杯中液重，灰绿实线为累计注水"></canvas>
     <text wx:if="{{!hasData || drawError}}" class="empty">{{drawError || '暂无注水或杯秤采样'}}</text>
   </view>
-  <text wx:if="{{hasData}}" class="note">{{showSummary ? '首个注水信号至末次采样。均速按首末杯重差与读数间隔计算。' : '从首段注水计时。'}}注水量按 1 ml ≈ 1 g 估算，浅蓝柱为每秒杯重变化，缺测留空。</text>
+  <text wx:if="{{hasData}}" class="note">{{showSummary ? '首个注水信号至末次采样。均速按首末杯重差与读数间隔计算。' : '从首段注水计时。'}}注水量按 1 ml ≈ 1 g 估算，灰青柱为每秒杯重变化，缺测留空。</text>
 </view>

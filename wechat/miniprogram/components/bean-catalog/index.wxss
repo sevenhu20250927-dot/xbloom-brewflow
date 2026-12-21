@@ -28,12 +28,6 @@
 .catalog .active,.catalog .catalog-main {background:var(--accent);color:var(--surface)}
 .catalog .bean-actions .catalog-main[disabled] {color:var(--muted);background:var(--paper);opacity:1}
 
-/* 同一处理法在筛选、豆卡色带和余量条共用一套颜色。 */
-.catalog .washed {--stripe:#77959c;--chip:#dce6e8;--chip-ink:#405d65}
-.catalog .natural {--stripe:#af7c76;--chip:var(--rose);--chip-ink:#784e4b}
-.catalog .honey {--stripe:#b69a68;--chip:#eee3cb;--chip-ink:#705834}
-.catalog .special {--stripe:#93819e;--chip:#e6dfea;--chip-ink:#63516e}
-.catalog .other {--stripe:#88958a;--chip:#e1e6de;--chip-ink:#505f53}
 .process-chip,.bean-method {background:var(--chip,var(--linen));color:var(--chip-ink,var(--ink))}
 .process-chip {padding:5px 9px}
 .catalog .process-chip.active {background:var(--chip-ink,var(--accent))}
@@ -41,7 +35,7 @@
 .bean-grid.list-mode {grid-template-columns:minmax(0,1fr)}
 .bean-card {
   position:relative;display:flex;flex-direction:column;min-width:0;overflow:hidden;
-  background:var(--linen);border-radius:14px;padding:9px 10px 9px 14px
+  background:var(--wash,var(--linen));border-radius:14px;padding:9px 10px 9px 14px
 }
 .bean-card::before {content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--stripe,var(--muted))}
 .bean-head {gap:4px}
@@ -55,7 +49,8 @@
 .badge.orange {--dot:#b85c2b;background:#f2d8c4;color:#85401e}
 .badge.ochre {--dot:#82641e;background:#d8c487;color:#564316}
 .badge.unknown {background:var(--paper);color:var(--muted)}
-.bean-name {font:400 14px/1.4 var(--sans);margin:6px 0 2px;color:var(--blue-ink)}
+.bean-name {font:500 14px/1.4 var(--sans);margin:6px 0 2px;color:var(--chip-ink,var(--blue-ink))}
+.bean-card .bean-method,.bean-card .stock-track,.bean-card .bean-flavors text {background:var(--surface)}
 .bean-flavors {gap:4px;margin:5px 0}
 .bean-flavors text {box-sizing:border-box;max-width:100%;background:var(--paper);color:var(--ink);padding:0 7px;border-radius:16px;font:400 11px/19px var(--sans)}
 .bean-story {font-size:13px;line-height:1.5;margin:3px 0}

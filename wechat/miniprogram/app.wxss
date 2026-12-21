@@ -21,12 +21,25 @@ page {
   font:28rpx/1.65 var(--sans);
   font-variant-numeric:tabular-nums;
 }
-.wrap,.work,.records {box-sizing:border-box;max-width:850px;margin:0 auto;padding:36rpx 30rpx 76rpx}
-.title,.headline,.heading,.name,.section {font-family:var(--sans);font-weight:600;overflow-wrap:anywhere}
+.wrap,.work,.records {box-sizing:border-box;max-width:850px;margin:0 auto;padding:22rpx 26rpx 76rpx}
+.title,.headline,.heading,.name,.section {font-family:var(--sans);font-weight:500;overflow-wrap:anywhere}
 .title,.headline {font-size:49rpx;line-height:1.25;margin:8rpx 0 28rpx}
-.name,.heading {font-size:35rpx;line-height:1.4;margin:0 0 12rpx}
+.name,.heading {font-size:31rpx;line-height:1.4;margin:0 0 12rpx}
 .section {font-size:30rpx;line-height:1.45;margin:28rpx 0 10rpx}
-.card,.panel {background:var(--linen);border-radius:var(--radius);padding:26rpx;margin:16rpx 0;overflow-wrap:anywhere}
+.card,.panel {background:var(--linen);border-radius:var(--radius);padding:26rpx 28rpx 26rpx 34rpx;margin:20rpx 0;overflow-wrap:anywhere}
+/* 固定入口及分段依次赤橙黄绿青蓝紫。豆子用处理法命名，排序不换色。 */
+.tone-0,.natural {--stripe:#af7c76;--wash:#eadbd6;--chip:var(--rose);--chip-ink:#784e4b}
+.tone-1 {--stripe:#bd8b69;--wash:#ebdacb;--chip:#f2e1d2;--chip-ink:#7a5033}
+.tone-2,.honey {--stripe:#b69a68;--wash:#e9dfca;--chip:#eee3cb;--chip-ink:#705834}
+.tone-3,.other {--stripe:#88958a;--wash:#dfe1d9;--chip:#e1e6de;--chip-ink:#505f53}
+.tone-4,.washed {--stripe:#77959c;--wash:#dbe1e1;--chip:#dce6e8;--chip-ink:#405d65}
+.tone-5 {--stripe:#798ba7;--wash:#dce0e7;--chip:#e1e6ef;--chip-ink:#455a76}
+.tone-6,.special {--stripe:#93819e;--wash:#e2dce3;--chip:#e6dfea;--chip-ink:#63516e}
+.tint {background:var(--wash,var(--linen));box-shadow:inset 8rpx 0 0 var(--stripe,var(--canvas))}
+.tint .heading,.tint .name,.tint .head {color:var(--chip-ink,var(--blue-ink))}
+.tint .field,.tint .figures,.tint .control {background:var(--surface);border-color:transparent}
+.status-pill {display:inline-flex;align-items:center;gap:8rpx;font:400 23rpx/1.45 var(--sans);border-radius:32rpx;padding:4rpx 14rpx;background:var(--surface);color:var(--chip-ink,var(--blue-ink))}
+.status-pill::before {content:"";width:11rpx;height:11rpx;background:var(--stripe);border-radius:50%}
 .muted,.sub,.kicker {color:var(--muted);font-size:25rpx;line-height:1.6}
 .card form {margin:24rpx 0 14rpx}
 .card navigator {padding:10rpx 0}
@@ -39,16 +52,16 @@ button::after {border:0}
 button.primary,button.main {color:var(--surface);background:var(--accent)}
 button.quiet {background:var(--paper);color:var(--accent)}
 button[disabled] {opacity:.65}
-.notice,.message {margin:16rpx 0;padding:16rpx 22rpx;border-radius:22rpx;background:var(--linen)}
+.notice,.message {margin:16rpx 0;padding:16rpx 22rpx;border-radius:22rpx;background:var(--surface)}
 .error {color:#724c49;background:var(--rose);border-radius:22rpx;padding:14rpx 20rpx}
 .figures {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16rpx 22rpx;margin:20rpx 0;padding:20rpx;border-radius:24rpx;background:var(--paper)}
 .figure-label {display:block;color:var(--muted);font-size:24rpx}
 .figure-value {display:block;font:600 39rpx/1.35 var(--sans);font-variant-numeric:tabular-nums}
 
-.gallery-heading {display:flex;align-items:center;justify-content:space-between;gap:24rpx;margin-bottom:24rpx;padding:20rpx 22rpx 20rpx 32rpx;background:var(--surface);border-radius:var(--radius)}
+.gallery-heading {display:flex;align-items:center;justify-content:space-between;gap:18rpx;margin-bottom:20rpx;padding:20rpx 22rpx 20rpx 32rpx;background:var(--surface);border-radius:var(--radius)}
 .gallery-copy {min-width:0;flex:1}
-.gallery-copy .title,.gallery-copy .headline {margin:0;font:500 49rpx/1.22 var(--display);color:var(--blue-ink)}
-.gallery-art {display:block;flex:none;width:34%;height:auto;border-radius:18rpx}
+.gallery-copy .title,.gallery-copy .headline {margin:0;font:500 43rpx/1.3 var(--display);color:var(--blue-ink)}
+.gallery-art {display:block;flex:none;width:29%;height:auto;border-radius:18rpx}
 
 .cover {display:flex;align-items:center;gap:24rpx;padding:16rpx;margin-bottom:20rpx;background:var(--surface);border-radius:var(--radius);overflow:hidden}
 .cover-photo {display:block;flex:none;width:51%;height:auto;border-radius:22rpx}

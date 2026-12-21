@@ -85,6 +85,7 @@ function runningCup() {
   cup.recipe=cup.baseRecipe
   cup.samples=[]
   cup.events=[]
+  cup.packets=[]
   cup.onShow()
   return {cup,switches}
 }
@@ -416,13 +417,14 @@ test('启动回执丢失保留待核对记录，无法从该杯重发',async t=>
   assert.equal(finish.mock.calls[0].arguments[0].consumption_g,null)
 })
 
-test('收到润纸程序结束时，装载下一杯须等到独立的空闲通知', async t=>{
+function simulatedBrewer(t, onPour) {
   const protocol = require('../miniprogram/lib/protocol')
   const commands = []
   const deviceId = machine.deviceId
   let notify
   const deliver = event=>notify({deviceId,serviceId:protocol.SERVICE,characteristicId:protocol.NOTIFY,value:event})
-  t.mock.method(protocol,'receiver',()=>value=>[value])
+  const decode = protocol.receiver()
+  t.mock.method(protocol,'receiver',()=>value=>Buffer.isBuffer(value) ? decode(value) : [value])
   Object.assign(wx,{
     openBluetoothAdapter:o=>o.success({}), createBLEConnection:o=>o.success({}),
     closeBLEConnection:o=>o.success({}), getBLEMTU:o=>o.success({mtu:256}),
@@ -437,16 +439,83 @@ test('收到润纸程序结束时，装载下一杯须等到独立的空闲通�
         deliver({kind:'info',waterOk:true})
         deliver({kind:'state',state:'idle'})
       }
-      if (code === 8004) deliver({kind:'state',state:'armed'})
+      if (code === 8001 || code === 8004) deliver({kind:'state',state:'armed'})
+      if (code === 0x9e47) deliver({kind:'state',state:'idle'})
       if (code === 8002) {
         deliver({kind:'state',state:'brewing'})
         deliver({kind:'pour',stage:1})
         deliver({kind:'sample',waterMl:0})
-        deliver({kind:'sample',waterMl:50})
-        deliver({kind:'program_end'})
+        if (onPour) onPour(deliver)
       }
       o.success({})
     },
+  })
+  return {commands,deviceId,deliver,protocol}
+}
+
+test('私人杯次逐帧保存同秒采样和结束回报，信息帧不进入报文或诊断原文',async t=>{
+  // 合成 CRC 帧。info 与短信息帧均用 deadbeef 作为可检测的虚构标识。
+  const sample='5802074b9e10000000c100401c45131d'
+  const end='580207409e0c000000c1f7f4'
+  const echo='580207421f0c000000c1c5c2'
+  const info='580207499e32000000c1deadbeef'+'00'.repeat(34)+'393b'
+  const shortInfo='580207499e10000000c1deadbeefca80'
+  const {commands,deviceId,deliver}=simulatedBrewer(t,send=>send(Buffer.from(echo,'hex')))
+  const save=t.mock.method(store,'finishBrew',async ()=>{})
+  t.mock.method(store,'beginBrew',async ()=>({id:'sim-cup',mode:'xbloom'}))
+  wx.showModal=({success})=>success({confirm:true})
+  const cup=page(studio,{phase:'prepare',orderId:'order',beanId:'bean',connected:true})
+  cup.snapshot={viewer:{scope:'local',account:'sim-user'}}
+  cup.recipe={id:'recipe',payload:require('../miniprogram/lib/plan-contract').startingPayload({},15,240)}
+  try {
+    await ble.connect(deviceId,e=>cup.onBle(e))
+    deliver(Buffer.from(sample,'hex'))
+    await cup.startCup()
+    assert.equal(cup.data.phase,'running',cup.data.error)
+    deliver(Buffer.from(info+shortInfo,'hex'))
+    const wire=Buffer.from(sample+sample+end+sample,'hex')
+    deliver(wire.subarray(0,8))
+    deliver(wire.subarray(8))
+    await new Promise(resolve=>setImmediate(resolve))
+    assert.equal(save.mock.callCount(),1)
+    const {status,observations}=save.mock.calls[0].arguments[0]
+    assert.equal(status,'completed')
+    assert.deepEqual(commands,[8100,8102,8104,8001,8002])
+    const {packets,samples,events}=observations
+    assert.deepEqual(packets.map(p=>[p.code,p.rawHex]),[
+      [8002,echo],[40523,sample],[40523,sample],[40512,end]
+    ])
+    assert.ok(packets.every(p=>Number.isSafeInteger(p.at)))
+    assert.equal(new Set(packets.slice(1).map(p=>p.at)).size,1)
+    assert.equal(samples.at(-1).waterMl,2.5)
+    assert.equal(samples.filter(s=>s.waterMl===2.5).length,1)
+    assert.equal(events.filter(e=>e.status==='water_low').length,1)
+    assert.ok(!events.some(e=>e.type==='packet' || e.code===8002))
+    assert.doesNotMatch(JSON.stringify(observations),/deadbeef|machine-a/)
+  } finally { await ble.disconnect() }
+})
+
+test('旧待核对杯重新进入并确认时保留原始回包，保存重试沿用同一份记录',async t=>{
+  const packets=[{at:1770000000123,code:40523,rawHex:'5802074b9e10000000c100401c45131d'}]
+  t.mock.method(store,'brewDetail',async()=>({id:'sim',mode:'xbloom',recipe_id:1,status:'needs_review',
+    observations:{packets,machine_completion:'unconfirmed'}}))
+  const save=t.mock.method(store,'finishBrew',async()=>{})
+  save.mock.mockImplementationOnce(async()=>{throw Error('模拟存储中断')})
+  const cup=page(studio,{phase:'pick'})
+  cup.snapshot={orders:[],recipes:[cup.baseRecipe],beans:[]}
+  await cup.recoverBrew('sim')
+  await cup.reconcile({currentTarget:{dataset:{status:'completed'}}})
+  assert.match(cup.data.error,/模拟存储中断/)
+  await cup.retrySave()
+  assert.equal(cup.data.result,'completed')
+  assert.equal(save.mock.calls[0].arguments[0],save.mock.calls[1].arguments[0])
+  assert.deepEqual(save.mock.calls[1].arguments[0].observations.packets,packets)
+})
+
+test('收到润纸程序结束时，装载下一杯须等到独立的空闲通知', async t=>{
+  const {commands,deviceId,deliver,protocol} = simulatedBrewer(t,send=>{
+    send({kind:'sample',waterMl:50})
+    send({kind:'program_end'})
   })
   try {
     await ble.connect(deviceId)
@@ -461,6 +530,60 @@ test('收到润纸程序结束时，装载下一杯须等到独立的空闲通�
     assert.equal(commands.filter(code=>code===8002).length,1)
   } finally { await ble.disconnect() }
 })
+
+for (const outcome of ['正常结束','中途补水','明确缺水','只回空闲','进度超时','手动停止']) {
+  test('冲煮中低水位 · '+outcome, async t=>{
+    const {commands,deviceId,deliver,protocol}=simulatedBrewer(t)
+    const save=t.mock.method(store,'finishBrew',async ()=>{})
+    const {cup,switches}=runningCup()
+    const payload=protocol.rinsePayload(120)
+    payload.doseGrams=15
+    payload.recipe.pours=[...payload.recipe.pours,...payload.recipe.pours]
+    payload.recipe.grandWater=240
+    cup.recipe={id:'test',payload}
+    try {
+      await ble.connect(deviceId,e=>cup.onBle(e))
+      await ble.load(payload,outcome==='中途补水' ? 'grind_own' : 'xbloom')
+      if (outcome==='进度超时') t.mock.timers.enable({apis:['Date','setInterval'],now:Date.now()})
+      await ble.start()
+      const low={kind:'water_level',code:40522,waterOk:false,rawHex:'fixture'}
+      deliver(low)
+      deliver(low)
+      assert.equal(cup.data.phase,'running')
+      assert.equal(cup.data.waterNotice,'')
+      assert.equal(cup.data.waterBlocked,false)
+      assert.equal(cup.data.refillBeforeNext,false)
+      assert.equal(save.mock.callCount(),0)
+      assert.deepEqual(switches,[true])
+      deliver({kind:'pour',stage:2})
+      deliver({kind:'sample',waterMl:185})
+      assert.equal(cup.samples.at(-1).stage,2)
+      if (outcome==='中途补水') deliver({...low,waterOk:true})
+      if (outcome==='明确缺水') deliver({kind:'state',state:'no_water'})
+      if (outcome==='只回空闲') deliver({kind:'state',state:'idle'})
+      if (outcome==='进度超时') t.mock.timers.tick(32000)
+      if (outcome==='手动停止') {
+        wx.showModal=({success})=>success({confirm:true})
+        await cup.stopMachine()
+        assert.equal(commands.at(-1),0x9e47)
+      }
+      // A late end after a fault must not reopen or settle the cup.
+      deliver({kind:'program_end'})
+      await new Promise(resolve=>setImmediate(resolve))
+      const normal=['正常结束','中途补水'].includes(outcome)
+      assert.equal(save.mock.callCount(),1)
+      const saved=save.mock.calls[0].arguments[0]
+      assert.equal(saved.status,normal ? 'completed' : 'needs_review')
+      assert.equal(saved.consumption_g,normal ? 15 : null)
+      assert.equal(saved.observations.events.filter(e=>e.status==='water_low').length,1)
+      assert.equal(cup.data.refillBeforeNext,outcome==='正常结束')
+      assert.deepEqual(switches,normal ? [true,false] : [true])
+      assert.equal(commands.filter(code=>code===8002).length,1)
+      if (outcome==='明确缺水') assert.match(cup.data.status,/缺水/)
+      if (outcome==='进度超时') assert.match(cup.data.status,/进度.*水位/)
+    } finally { await ble.disconnect() }
+  })
+}
 
 test('第二杯收到未知回包仍等待握手，超时后可在原单重连', async t => {
   const protocol = require('../miniprogram/lib/protocol')
