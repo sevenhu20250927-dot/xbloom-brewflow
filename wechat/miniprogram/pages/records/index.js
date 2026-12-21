@@ -9,7 +9,7 @@ const tasteOptions = Object.fromEntries(Object.entries(choices).map(([key,labels
 function tasteForm(saved = {}) {
   return {concentration:saved.concentration || '', verdict:saved.verdict || '', defects:saved.defects || [],
     defect_detail:saved.defect_detail || {}, note:saved.note || '', positive:saved.positive || '',
-    direction:saved.direction || '',improvement:saved.improvement || ''}
+    drainage:saved.drainage || '',cooling:saved.cooling || '',direction:saved.direction || '',improvement:saved.improvement || ''}
 }
 function describeTaste(form) {
   if (!form.verdict) return []
@@ -18,7 +18,7 @@ function describeTaste(form) {
     const detail = scenarios[defect]?.[form.defect_detail[defect]] || '见备注'
     words.push(choices.defects[defect]+' · '+detail)
   }
-  words.push(choices.direction[form.direction],choices.improvement[form.improvement])
+  words.push(choices.drainage[form.drainage],choices.cooling[form.cooling],choices.direction[form.direction],choices.improvement[form.improvement])
   return words.filter(Boolean)
 }
 
@@ -108,7 +108,7 @@ Page({
         traceError:obs.trace_error || '',
         legacyDraft:state.viewer.scope === 'local' && !detail.selection_id,
         consumption:detail.consumption_g == null ? '未记录' : detail.consumption_g + ' g',
-        note:obs.note || '', dripper:obs.dripper || '', completion:obs.machine_completion === 'program_ended' ?
+        note:obs.note || '', dripper:obs.dripper || '', filter:obs.filter || '', completion:obs.machine_completion === 'program_ended' ?
           '收到设备程序结束信号' : obs.machine_completion === 'manual' ? '手冲人工记录' : obs.machine_completion === 'unconfirmed' ? '机器结束未确认' : '' }
       this.setData({ detail:summary, people, recipe, canTaste:people.length > 0 && ['completed','needs_review'].includes(detail.status),
         ...chartPage(this.trace.samples), events:pageOf(this.trace.events), showEvents:false, section:'', reasons:asLines(recipe?.rationale),
@@ -150,7 +150,9 @@ Page({
     const previous = this.snapshot.feedback.find(f => same(f.brew_id,this.data.detail?.id) && same(f.person_id,person?.id))
     const cup = get(this.snapshot.brews,this.data.detail?.id)
     const time = row => new Date(row?.finished_at || row?.created_at || '').getTime()
+    const equipment = ['dripper','filter']
     const sameSetup = b => {
+      if (equipment.some(k=>cup.observations?.[k] && b.observations?.[k] && cup.observations[k] !== b.observations[k])) return false
       if (!['external','c40'].includes(cup?.mode)) return true
       const gear = mills.gearOf(this.data.recipe)
       const previousGear = mills.gearOf(get(this.snapshot.recipes,b.recipe_id))
@@ -161,11 +163,14 @@ Page({
       b.status === 'completed' && time(b)<time(cup)).sort((a,b)=>time(b)-time(a))
     const byBrew = new Map(this.snapshot.feedback.filter(f=>same(f.person_id,person?.id)).map(f=>[String(f.brew_id),f]))
     const previousTasting = earlier.find(b=>same(b.person_id,person?.id) || byBrew.has(String(b.id)))
-    this.priorTaste = previousTasting && byBrew.get(String(previousTasting.id))
+    const comparable = previousTasting && equipment.every(k=>(cup.observations?.[k] || '') === (previousTasting.observations?.[k] || '')) &&
+      this.data.recipe?.payload?.doseGrams === get(this.snapshot.recipes,previousTasting.recipe_id)?.payload?.doseGrams
+    this.priorTaste = comparable ? byBrew.get(String(previousTasting.id)) : null
     const form = tasteForm(previous)
     const olderTaste = previous && (previous.score != null || previous.text || previous.next_idea)
       ? {score:previous.score == null ? '' : String(previous.score),text:previous.text || '',next:previous.next_idea || ''} : null
     this.setData({personIndex:index,archived:!!person?.archived,tasteOpen:false,hasTaste:!!previous,
+      priorWhen:this.priorTaste ? timeLabel(time(previousTasting)) : '',
       revision:previous?.revision || 0,tasteWords:describeTaste(form),olderTaste,notice:'',error:'',conflict:false})
     this.setForm(form)
   },
@@ -173,7 +178,7 @@ Page({
     const comparable = form.verdict === 'ok' && this.priorTaste?.verdict === 'ok' &&
       form.defects.some(key=>this.priorTaste.defects?.includes(key))
     const rows = tasteOptions.defects.map(item => ({...item,selected:form.defects.includes(item.value),
-      options:[...options(scenarios[item.value]),{value:'other',label:'都不太像，在备注里写一句'}],
+      options:[...options(scenarios[item.value]).filter(o=>o.value!=='late' || form.defect_detail[item.value]==='late'),{value:'other',label:'都不太像，在备注里写一句'}],
       detail:form.defect_detail[item.value] || ''}))
     this.setData({tasteForm:form,defectRows:rows,comparable:!!comparable})
   },
@@ -188,7 +193,7 @@ Page({
     } else if (field === 'detail') {
       form.defect_detail = {...form.defect_detail,[e.currentTarget.dataset.defect]:value}
     } else {
-      const optional = ['positive','direction','improvement'].includes(field)
+      const optional = ['positive','direction','improvement','drainage','cooling'].includes(field)
       form[field] = optional && form[field]===value ? '' : value
       if (field === 'verdict') {
         if (value === 'good') {form.defects=[];form.defect_detail={}}
@@ -196,7 +201,7 @@ Page({
         if (value !== 'ok') {form.direction='';form.improvement=''}
       }
     }
-    if (form.improvement && !form.defects.some(key=>this.priorTaste?.defects.includes(key))) form.improvement=''
+    if (field === 'defects' && form.improvement && !form.defects.some(key=>this.priorTaste?.defects?.includes(key))) form.improvement=''
     this.setForm(form)
   },
   editNote(e) { this.setData({tasteForm:{...this.data.tasteForm,note:e.detail.value}}) },
@@ -208,7 +213,7 @@ Page({
       const feedback = validateFeedback(this.data.tasteForm)
       const person = this.data.people[this.data.personIndex]
       const saved = await store.saveFeedback({brew_id:this.data.detail.id,person_id:person.id,
-        expected_revision:this.data.revision,...feedback})
+        expected_revision:this.data.revision,drainage:'',cooling:'',...feedback})
       this.snapshot.feedback = this.snapshot.feedback.filter(f => !(same(f.brew_id,saved.brew_id) && same(f.person_id,saved.person_id)))
       this.snapshot.feedback.push(saved)
       this.loadFeedback(this.data.personIndex)

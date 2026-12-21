@@ -24,9 +24,13 @@
         <label class="label">总克数 / g<input class="field" type="digit" data-field="total_grams" value="{{form.total_grams}}" bindinput="update"/></label>
         <label class="label">剩余克数 / g<input class="field" type="digit" data-field="remaining_grams" value="{{form.remaining_grams}}" bindinput="update"/></label>
         <label class="label">采购总价 / 元<input class="field" type="digit" data-field="price_total" value="{{form.price_total}}" bindinput="update"/></label>
-        <label class="label">AG 色值<input class="field" type="digit" data-field="ag_color" placeholder="未提供时暂估 90" value="{{form.ag_color}}" bindinput="update"/></label>
+        <label class="label">AG 色值<input class="field" type="digit" data-field="ag_color" placeholder="未提供可留空" value="{{form.ag_color}}" bindinput="update"/></label>
       </view>
-      <label wx:if="{{form.ag_color}}" class="row">AG 为估值或来源待核实<switch color="#49666b" checked="{{form.ag_estimated}}" data-field="ag_estimated" bindchange="update"/></label>
+      <radio-group wx:if="{{form.ag_color}}" class="row" bindchange="chooseAgSource">
+        <label><radio color="#49666b" value="estimated" checked="{{form.ag_estimated}}"/>估值或待核实</label>
+        <label><radio color="#49666b" value="label" checked="{{form.ag_label}}"/>袋标</label>
+        <label><radio color="#49666b" value="measured" checked="{{!form.ag_estimated && !form.ag_label}}"/>实测</label>
+      </radio-group>
       <view class="actions"><button class="primary" disabled="{{busy}}" loading="{{busy}}" bindtap="save">保存豆卡</button><button disabled="{{busy}}" bindtap="close">返回</button></view>
     </view>
   </block>

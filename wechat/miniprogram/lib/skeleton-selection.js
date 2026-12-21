@@ -1,6 +1,4 @@
-// v1.9.8 only gates the branch where v1.9.7 already ranks ③ ahead of ①.
 const words = require('./selection-data')
-const matches = (text, list) => list.filter(word => text.includes(word))
 const patterns = Object.fromEntries(Object.entries(words.patterns).map(([key, re]) => [key, new RegExp(re)]))
 
 const skeletonIds = '①②③④⑤⑥⑦'
@@ -79,70 +77,86 @@ function equipmentRules(notes, process) {
   return rules
 }
 
-function primarySkeleton(bean, target, process, washed, estimatedWashed) {
-  const ag = Number(bean.ag_color)
-  if (!Number.isFinite(ag) || ag < 90 || /冰|陈豆|老豆/.test(target) || bean.roast_age_days >= 90) return null
-  const flavor = [bean.flavor,bean.notes].filter(Boolean).join(' ')
-  if (washed && matches(process,words.WASHED_STRUCTURE_KEEP).length) return null
-  const strong = matches(flavor,words.VETO_STRONG).length
-  const soft = matches(flavor,words.VETO_SOFT).length
-  const fermented = matches(process,words.HEAVY_FERMENT_MARK).length > 0
-  if (strong >= 2 || (strong + soft > 0 && fermented)) return null
-  const clean = !strong && !soft && !(washed && fermented) && matches(flavor,words.CLEAN_WORDS).length >= 2
-  if (process.includes('日晒') || (process.includes('蜜') && !clean)) return ag >= 95 && clean ? '③' : null
-  if (estimatedWashed && (!fermented || ag >= 95)) return '①'
-  return clean || (washed && ag >= 95) ? '③' : null
+const vocabulary = Object.entries(words.lexicon).flatMap(([group,terms])=>terms.map(term=>({group,term})))
+  .sort((a,b)=>b.term.length-a.term.length)
+const negative = /没有|不难|无需|不需要|不必|未出现|未发现|不存在|不带|不含|不(?:是|算|太|明显|强|重)|无|未见|并非|假如|如果|可能|担心|待验证|是否|[?？]|\b(?:no|not|without)\b/i
+function affirmative(text) {
+  return String(text||'').split(/[，,、。；;！!\n]|但是|不过|但/).filter(s=>!negative.test(s))
+}
+function sensory(bean) {
+  const text=affirmative([bean.flavor,bean.notes].join('。')).join('，').toLowerCase()
+  let rest=text
+  const terms=[]
+  for (const {group,term} of vocabulary) {
+    const key=term.toLowerCase()
+    if (!rest.includes(key)) continue
+    rest=rest.split(key).join(' ')
+    terms.push({group,term})
+  }
+  const aroma='(?:酒糟|酒酿|醪糟|酒精|发酵(?:果香|气息|味|风味|感|香)|酵感|酒香)'
+  const strong=new RegExp('(?:浓烈|强烈|刺鼻|很重|强劲|浓重|重度)的?'+aroma+'|'+aroma+'[^，]{0,5}(?:浓烈|强烈|很重|盖过|压过|主导|贯穿|刺鼻)|(?:strong|intense|dominant) (?:alcohol|fermented|fermentation)|重发酵风味|发酵盖过主体|酒糟味刺鼻').test(text)
+  const body=strong && new RegExp(aroma+'[^，]{0,8}(?:贯穿|盖过|压过|主导|掩盖|渗入|融入)').test(text)
+  const hint=terms.some(t=>t.group==='明确酒香或发酵风味') || /酒渍|果酒|winey|fermented|rum aroma/.test(text)
+  return {terms,fermentation:strong?'强':hint?'有提示，强度待定':'未确认',body,cleanliness:'待实杯确认'}
 }
 
-function selection(bean, input, release) {
-  const goal = [input.goal,input.revision?.note].filter(Boolean).join('。')
-  let process = String(bean.process || '').toLowerCase()
-  const washed = process.includes('水洗') || (release === 'v1.9.9' && patterns.washed.test(process))
-  if (release === 'v1.9.9' && washed) {
-    for (const [label,category] of words.WASHED_PROCESS_ALIASES) {
-      if (new RegExp('(?:^|[^a-z])'+label).test(process)) process += ' ' + category
+function methodOf(bean) {
+  const p=bean.process||''
+  if (/蜜处理|蜜處理|红蜜|黄蜜|黑蜜|白蜜|^蜜$|honey/i.test(p)) {
+    const style=affirmative(bean.flavor).join(' ')
+    const light=/花茶为主|茶汤|轻盈|清晰酸质|酸质清晰|偏水洗|tea.like/i.test(style)
+    const full=/成熟果甜|果汁感|饱满|偏日晒|juicy|full.bodied/i.test(style)
+    return light===full?'蜜处理待辨':light?'水洗':'日晒'
+  }
+  if (/日晒|自然干燥|\bnatural\b|dry process/i.test(p)) return '日晒'
+  return /水洗|\bwashed\b/i.test(p)?'水洗':'未知'
+}
+
+function selection(bean,input) {
+  const method=methodOf(bean), profile=sensory(bean)
+  const confirmed=['measured','label'].includes(bean.ag_source)
+  const ag=confirmed?Number(bean.ag_color):null
+  const candidates=[]
+  function inspect(source,value) {
+    for (const sentence of affirmative(value)) {
+      const quote=sentence.trim()
+      if (!quote) continue
+      if (patterns.observation_more.test(quote) || /难萃取|难萃出|需要提高萃取率|五段(?:明显)?更甜|四段.*欠萃/.test(quote))
+        candidates.push({source,quote,target:'③'})
+      if (patterns.observation.test(quote) || /滞流|堵塞|积水|五段.*(?:尾杂|涩重)/.test(quote) ||
+          bean.roast_age_days!=null && bean.roast_age_days<7 && patterns.fresh.test(quote))
+        candidates.push({source,quote,target:'①'})
     }
   }
-  const estimatedWashed = release === 'v1.9.9' && washed && bean.ag_estimated !== false
-  const primary = primarySkeleton(bean,goal,process,washed,estimatedWashed)
-  if (!primary) return null
-  const needsMoreEvidence = primary === '①'
-  const candidates = []
-  function inspect(source, value, request=false) {
-    let text = String(value || '')
-    if (needsMoreEvidence) text = text.replace(/[^。！？!?；;\n]*[？?]/g,'')
-    const rule = request ? (needsMoreEvidence ? patterns.request_more : patterns.request)
-      : (needsMoreEvidence ? patterns.observation_more : patterns.observation)
-    const fresh = !needsMoreEvidence && !request && bean.roast_age_days != null && bean.roast_age_days < 7
-    for (const sentence of text.split(/[。！？!?；;\n]/)) {
-      if (/如果|假如|可能|假设|若|担心|未确认|待验证/.test(sentence)) continue
-      for (const part of sentence.split(/[，,]/)) {
-        const quote = part.trim()
-        if (rule.test(quote) || (fresh && patterns.fresh.test(quote))) {
-          candidates.push({source,quote})
-        }
-      }
-    }
-  }
-  inspect('request',input.revision?.note || input.goal,true)
-  const brews = new Set(input.brews.filter(b=>b.bean_id===bean.id && b.status!=='cancelled').map(b=>b.id))
+  inspect('bean:'+bean.id,bean.brew_notes)
   for (const [kind,rows] of [['feedback',input.feedback],['experience',input.experiences]]) {
-    for (const row of rows) {
-      if (row.bean_id != null && row.bean_id !== bean.id) continue
-      if (brews.has(row.brew_id)) inspect(kind+':'+row.id,row.text)
+    for (const row of rows||[]) {
+      if (!input.brews.some(b=>b.id===row.brew_id && b.bean_id===bean.id && b.status==='completed' && !b.observations?.curve_snapshot?.flags?.length)) continue
+      inspect(kind+':'+row.id,row.note || row.text)
     }
   }
-  return {primary,alternative:primary === '①' ? '③' : '①',candidates}
+  const more=candidates.find(c=>c.target==='③'), risk=candidates.find(c=>c.target==='①')
+  const high=ag>=95 && ['日晒','水洗'].includes(method)
+  const ordinary=method==='水洗' && ag>=90 && ag<95
+  const strong=profile.fermentation==='强'
+  const open=!ordinary && !high && !risk && !more && !strong && !(confirmed && ag<90)
+  let primary='①',reason='①四段和③五段并列，资料不足，暂以四段校准。'
+  if (high && method==='日晒' && !strong) { primary='③'; reason='日晒表达且 AG 已确认达到 95，优先五段。' }
+  else if (risk) reason='注意同豆反证「'+risk.quote+'」，优先四段。'
+  else if (strong) reason='风味明确显示强酵感，优先四段，复核余韵。'
+  else if (more || high) { primary='③'; reason=more?'同豆依据「'+more.quote+'」支持五段。':'水洗表达且已确认高 AG，优先五段。' }
+  else if (confirmed && ag<90) reason='当前烘焙信息支持四段起步，关注后段苦涩。'
+  else if (ordinary) reason='水洗表达且 AG 已确认在 90 至不足 95，尚无明确难萃依据，优先四段。'
+  const alternative=primary==='①'?'③':'①'
+  return {primary,alternative,open,method,profile,reason,candidates,
+    unknowns:[!confirmed?'AG 未确认':'',method==='蜜处理待辨'?'蜜处理表达待确认':''].filter(Boolean)}
 }
 
-function verify(decision, result, refs) {
+function verify(decision,result,refs) {
   if (!decision) return
-  const count = result.payload.recipe.pours.length
-  const matchesCount = (result.skeleton === '①' && count === 4) || (result.skeleton === '③' && count === 5)
-  if (matchesCount && result.skeleton === decision.primary) return
-  if (matchesCount && result.skeleton === decision.alternative && decision.candidates.some(c=>
+  if (result.skeleton===decision.primary || decision.open && result.skeleton===decision.alternative) return
+  if (result.skeleton===decision.alternative && decision.candidates.some(c=>c.target===decision.alternative &&
     refs.some(ref=>ref.source===c.source && ref.excerpt.includes(c.quote)) && result.rationale.some(r=>r.includes(c.quote)))) return
-  if (decision.primary === '①') throw Error('水洗 AG 为估值时优先①四段。改用③五段须在理由中引用本杯明确要求或同豆品饮依据，并引用对应来源。请重新拟方。')
-  throw Error('本豆优先③五段。改用①四段须在理由中引用本杯明确要求或同豆具体反证，并引用对应来源。请重新拟方。')
+  throw Error('本豆优先'+decision.primary+'。调整选型请引用可核对的同豆依据或明确指定骨架。')
 }
-module.exports = {selection,verify,requestedSkeleton,matchesSkeleton,equipmentRules}
+module.exports = {selection,verify,requestedSkeleton,matchesSkeleton,equipmentRules,sensory,methodOf}

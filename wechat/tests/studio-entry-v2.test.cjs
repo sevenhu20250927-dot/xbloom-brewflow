@@ -33,7 +33,7 @@ test('DF64 刻度 52 从本地切换 DeepSeek 后清掉旧提示，按本杯观�
   t.mock.method(require('../miniprogram/lib/published-knowledge'),'forPlanning',async()=>({release:'v1.10.0',revision:3,content:'模拟冲煮经验'}))
   const ai=t.mock.method(personal,'complete',async messages=>{
     const prompt=messages[0].content
-    const out=JSON.parse(prompt.split('\n输出 JSON，字段示例：')[1])
+    const out=JSON.parse(require('./model-fixture.cjs')(prompt))
     assert.equal(out.goal,'细粉较多')
     assert.match(prompt,/"setting":"52"/)
     Object.assign(out.payload.recipe,{grinderSize:52,rpm:100})
@@ -68,7 +68,7 @@ test('同一审核页收起长引用，输入换骨架后直接出五段新草�
   const ai=t.mock.method(personal,'complete',async messages=>{
     const prompt=messages[0].content
     assert.match(prompt,/"target_skeleton":"③"/)
-    return {model:'离线模拟',content:prompt.split('\n输出 JSON，字段示例：')[1]}
+    return {model:'离线模拟',content:require('./model-fixture.cjs')(prompt)}
   })
   const html=fs.readFileSync(require.resolve('../miniprogram/pages/studio/index.wxml'),'utf8')
   assert.match(html,/<block wx:if="{{evidenceOpen}}">\s*<view[^>]*wx:for="{{evidence}}"/)
@@ -120,7 +120,7 @@ test('首次拟出四段后输入「我要5段」，本地、个人 AI、共享 
   t.mock.method(store,'state',async()=>snapshot)
   t.mock.method(personal,'configured',()=>engine==='个人')
   t.mock.method(require('../miniprogram/lib/published-knowledge'),'forPlanning',async()=>edition)
-  function reply(messages) {return messages[0].content.split('\n输出 JSON，字段示例：')[1]}
+  function reply(messages) {return require('./model-fixture.cjs')(messages[0].content)}
   t.mock.method(personal,'complete',async messages=>({model:'离线模拟',content:reply(messages)}))
   global.getApp=()=>({globalData:{cloudEnv:'offline-fixture'}})
   global.wx={cloud:{callFunction:async({data})=>{
@@ -276,7 +276,7 @@ test('切换两位品饮人编辑各自提示词，实际拟方、修方与清�
   let sent=''
   t.mock.method(personal,'complete',async messages=>{
     sent=messages[0].content
-    return {content:sent.split('\n输出 JSON，字段示例：')[1],model:'离线模拟'}
+    return {content:require('./model-fixture.cjs')(sent),model:'离线模拟'}
   })
   const p=page(menu,{})
   p.recs={}
@@ -358,7 +358,7 @@ test('旧版普通自磨记录依然可以结算并按各自反馈拟方',async 
   await write('finishBrew',{id:brew.id,status:'completed',consumption_g:15,observations:{}})
   for (const [person_id,verdict] of [[1,'bad'],[2,'good']]) {
     await write('saveFeedback',{brew_id:brew.id,person_id,expected_revision:0,concentration:'just',verdict,
-      defects:verdict==='bad'?['sour','thin']:[],defect_detail:verdict==='bad'?{sour:'sharp',thin:'all'}:{}})
+      drainage:'clear',defects:verdict==='bad'?['sour','thin']:[],defect_detail:verdict==='bad'?{sour:'sharp',thin:'all'}:{}})
   }
   const after=await state()
   const forA=await plan({...common,person_id:1,state:after})

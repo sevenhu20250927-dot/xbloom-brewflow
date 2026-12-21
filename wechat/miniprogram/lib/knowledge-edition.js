@@ -1,5 +1,9 @@
 const original = require('./brew-knowledge')
-const baseline = {release:'v1.9.9',revision:0,content:original,editor:''}
+const baseline = {release:'v2.0.0',revision:0,content:original,editor:''}
+
+function activeEdition(edition = baseline) {
+  return edition.release === baseline.release ? edition : {...baseline,offline:edition.offline}
+}
 
 function label(edition) {
   return (edition.release || 'v1.9.4') + (edition.revision ? ' · 修订 '+edition.revision : ' 原版')
@@ -15,4 +19,4 @@ async function current(db, fallback = baseline) {
   const {_id, ...edition} = data
   return edition
 }
-module.exports = {baseline,label,current}
+module.exports = {baseline,label,current,activeEdition}

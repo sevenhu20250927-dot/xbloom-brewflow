@@ -119,7 +119,7 @@ test('已有三种模式静默补传，克隆机重复补传不增杯，剔除�
 test('离线改评后重启，回执丢失再传，保留旧评分和新原文，只结算一次',async t=>{
   const cloud=archive(),a=phone(t,cloud,legacy())
   const update={person_id:1,brew_id:'cup-c40',expected_revision:0,concentration:'just',verdict:'good',defects:[],defect_detail:{},note:'回甘'}
-  await a.store.saveFeedback(update)
+  await a.store.saveFeedback({...update,drainage:'clear',cooling:'better'})
   a.offline=true
   await assert.rejects(a.store.syncArchive(),/连不上/)
   assert.ok((await a.store.archiveStatus()).pending>0)
@@ -132,9 +132,14 @@ test('离线改评后重启，回执丢失再传，保留旧评分和新原文�
   assert.deepEqual([done.pending,done.conflicts],[0,0])
   await a.store.saveFeedback({...update,expected_revision:1,note:'花香'})
   await a.store.syncArchive()
+  const clear={...update,expected_revision:2,note:'复核',drainage:'',cooling:''}
+  await a.store.saveFeedback(clear)
+  assert.equal((await a.store.saveFeedback(clear)).revision,3)
+  await a.store.syncArchive()
   const rows=(await cloud.call('alice','list',{brewId:'cup-c40'})).rows
   const versions=rows.filter(r=>r.table==='feedback_versions').map(r=>r.value.snapshot)
-  assert.deepEqual(versions.map(v=>v.note||v.text),['旧原文','回甘','花香'])
+  assert.deepEqual(versions.map(v=>v.note||v.text),['旧原文','回甘','花香','复核'])
+  assert.deepEqual(versions.slice(1).map(v=>[v.drainage,v.cooling]),[['clear','better'],['clear','better'],['','']])
   assert.equal(versions[0].score,6.5)
   assert.equal(a.bank().beans[0].remaining_grams,45)
 })
@@ -194,6 +199,7 @@ test('制作台三次拟方、一次采用和两次品评经临时账本恢复�
   v.preferences[0].bypass_ml=0
   const a=phone(t,cloud,v)
   const s=a.store
+  await s.saveBean({id:bean.id,ag_source:'label',ag_color:94,ag_basis:'袋标粉色',brew_notes:'本批首冲'})
   const order=await s.createOrder({request_id:'make',bean_id:bean.id,mode:'xbloom',person_id:1})
   let studio
   global.Page=def=>{studio=def}
@@ -204,6 +210,7 @@ test('制作台三次拟方、一次采用和两次品评经临时账本恢复�
     setData(data){Object.assign(this.data,data)},async autoConnect(){}}
   t.mock.method(require('../miniprogram/lib/published-knowledge'),'forPlanning',async()=>({release:'v1.9.9',revision:8,content:'离线模拟'}))
   page.selectOrderId(order.id)
+  page.setFilter({detail:{value:'漂白滤纸'}})
   await page.generate()
   assert.equal(page.data.phase,'review',page.data.error)
   const first=page.data.draft
@@ -214,7 +221,7 @@ test('制作台三次拟方、一次采用和两次品评经临时账本恢复�
   wx.getStorage=opts=>opts.success({data:'fictional-key'})
   let invalid=true
   wx.request=opts=>{
-    const response=JSON.parse(opts.data.messages[0].content.split('\n输出 JSON，字段示例：')[1])
+    const response=JSON.parse(require('./model-fixture.cjs')(opts.data.messages[0].content))
     if (invalid) response.payload=first.payload
     opts.success({statusCode:200,data:{model:'offline',choices:[{finish_reason:'stop',message:{content:JSON.stringify(response)}}]}})
   }
@@ -227,10 +234,10 @@ test('制作台三次拟方、一次采用和两次品评经临时账本恢复�
   assert.equal(page.data.phase,'prepare',page.data.error)
   const cup=await s.beginBrew({request_id:'cup',selection_id:page.selection.id,order_id:order.id,
     recipe_id:page.recipe.id,bean_id:bean.id,mode:'xbloom'})
-  await s.finishBrew({id:cup.id,status:'completed',consumption_g:15})
+  await s.finishBrew({id:cup.id,status:'completed',consumption_g:15,observations:{filter:page.data.filter}})
+  const taste={verdict:'bad',defects:['thin','bitter'],defect_detail:{thin:'finish',bitter:'cool'},drainage:'slow',cooling:'worse'}
   for (const [index,note] of ['初评','复评'].entries()) {
-    await s.saveFeedback({person_id:1,brew_id:cup.id,expected_revision:index,concentration:'just',verdict:'good',
-      defects:[],defect_detail:{},note})
+    await s.saveFeedback({person_id:1,brew_id:cup.id,expected_revision:index,concentration:'just',...taste,note})
   }
   assert.equal((await s.syncArchive()).pending,0)
   assert.equal(a.bank().beans[0].remaining_grams,30)
@@ -239,16 +246,26 @@ test('制作台三次拟方、一次采用和两次品评经临时账本恢复�
   await b.syncArchive()
   const state=await b.state()
   assert.deepEqual([state.brews.length,state.recipes.length,state.feedback[0].note],[1,1,'复评'])
+  assert.equal(state.brews[0].observations.filter,'漂白滤纸')
+  for (const [key,value] of Object.entries(taste)) assert.deepEqual(state.feedback[0][key],value)
   const rows=(await b.archivePage({orderId:order.id})).rows
   const versions=rows.filter(r=>r.table==='plan_versions')
   assert.deepEqual(versions.map(r=>r.value.status),['succeeded','failed','succeeded'])
   const selected=rows.find(r=>r.id===state.brews[0].selection_id)
   assert.equal(selected.value.version_id,versions[2].id)
   const failed=(await b.archiveDetail({table:'plan_versions',id:versions[1].id})).value
+  assert.deepEqual([failed.knowledge.release,failed.knowledge.revision],['v2.0.0',0])
+  assert.equal(failed.input.filter,'漂白滤纸')
+  const snapshot=(await b.archiveDetail({table:'bean_versions',id:failed.input.bean_version_id})).value.snapshot
+  assert.deepEqual(failed.input.bean,snapshot)
+  assert.deepEqual([snapshot.ag_source,snapshot.ag_estimated,snapshot.ag_basis,snapshot.brew_notes],['label',false,'袋标粉色','本批首冲'])
   assert.equal(JSON.parse(failed.raw_reply).payload.recipe.pours.length,4)
   assert.equal(state.recipes[0].payload.recipe.pours.length,5)
   const reviews=(await b.archivePage({brewId:cup.id})).rows.filter(r=>r.table==='feedback_versions')
   assert.deepEqual(reviews.map(r=>r.value.snapshot.note),['初评','复评'])
+  assert.ok(reviews.every(r=>r.value.snapshot.drainage==='slow' && r.value.snapshot.cooling==='worse'))
+  assert.equal((await cloud.call('bob','detail',{table:'bean_versions',id:failed.input.bean_version_id})).ok,false)
+  assert.equal((await cloud.call('bob','detail',{table:'feedback',id:state.feedback[0].id})).ok,false)
 })
 
 test('拟方等待回执丢失后重启仍能封存实际结果，选版与新杯关联，补传历史不再扣豆',async t=>{

@@ -56,10 +56,14 @@
             <view class="taste-choices"><button wx:for="{{tasteOptions.direction}}" wx:key="value" class="taste-choice {{tasteForm.direction === item.value ? 'chosen' : ''}}" data-field="direction" data-value="{{item.value}}" bindtap="chooseTaste" aria-pressed="{{tasteForm.direction === item.value}}">{{item.label}}</button></view>
           </block>
           <block wx:if="{{comparable}}">
-            <view class="taste-label">和上杯相比，相同的毛病有改善吗？（选填）</view>
+            <view class="taste-label">和 {{priorWhen}} 那杯相比，相同的毛病有改善吗？（选填）</view>
             <view class="taste-choices"><button wx:for="{{tasteOptions.improvement}}" wx:key="value" class="taste-choice {{tasteForm.improvement === item.value ? 'chosen' : ''}}" data-field="improvement" data-value="{{item.value}}" bindtap="chooseTaste" aria-pressed="{{tasteForm.improvement === item.value}}">{{item.label}}</button></view>
           </block>
         </block>
+        <view class="taste-label">排水情况（选填）</view>
+        <view class="taste-choices"><button wx:for="{{tasteOptions.drainage}}" wx:key="value" class="taste-choice {{tasteForm.drainage === item.value ? 'chosen' : ''}}" data-field="drainage" data-value="{{item.value}}" bindtap="chooseTaste" aria-pressed="{{tasteForm.drainage === item.value}}">{{item.label}}</button></view>
+        <view class="taste-label">放凉后（选填）</view>
+        <view class="taste-choices"><button wx:for="{{tasteOptions.cooling}}" wx:key="value" class="taste-choice {{tasteForm.cooling === item.value ? 'chosen' : ''}}" data-field="cooling" data-value="{{item.value}}" bindtap="chooseTaste" aria-pressed="{{tasteForm.cooling === item.value}}">{{item.label}}</button></view>
         <textarea class="field" value="{{tasteForm.note}}" maxlength="2000" bindinput="editNote" placeholder="备注 · 还喝到了什么？" disabled="{{!!busy}}"/>
         <button wx:if="{{conflict}}" bindtap="reloadTaste" disabled="{{!!busy}}">重新读取最新反馈</button>
         <button wx:else class="main" disabled="{{!!busy || archived}}" loading="{{busy === '保存反馈'}}" bindtap="saveFeedback">保存品饮</button>
@@ -86,6 +90,7 @@
       <view wx:if="{{recipe.mode === 'xbloom'}}" class="sub">研磨 {{recipe.payload.recipe.grinderSize}} 档 · {{recipe.payload.recipe.rpm}} RPM</view>
       <view wx:if="{{detail.plannedGrind}}" class="sub">{{detail.plannedGrind}}</view>
       <view wx:if="{{detail.dripper}}" class="sub">{{detail.dripper}}</view>
+      <view wx:if="{{detail.filter}}" class="sub">滤纸 · {{detail.filter}}</view>
       <view wx:if="{{recipe.payload}}" class="pour-list">
         <view wx:if="{{recipe.payload.recipe.pours.length}}" class="pour-row pour-labels"><text>段</text><text>水量</text><text>水温</text><text>流速</text><text>驻留</text></view>
         <view class="pour-row" wx:for="{{recipe.payload.recipe.pours}}" wx:key="index"><text class="stage-number tone-{{index % 7}}">{{index+1}}</text><text>{{item.volume}} ml</text><text>{{item.temperature}} ℃</text><text>{{item.flowRate}} ml/s</text><text>{{item.pausing}} s</text></view>

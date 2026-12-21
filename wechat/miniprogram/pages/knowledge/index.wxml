@@ -10,7 +10,10 @@
   <view wx:if="{{notice}}" class="notice" role="status">{{notice}}</view>
   <view wx:if="{{busy}}" class="muted">正在处理…</view>
   <block wx:if="{{allowed}}">
-    <button wx:if="{{canUpgrade && !historyView && !editing}}" size="mini" disabled="{{busy}}" bindtap="upgrade">启用经验库 v1.9.9</button>
+    <block wx:if="{{canUpgrade && !historyView}}">
+      <view class="muted">当前显示云端旧版。本客户端拟方使用内置 v2.0.0。启用新版后，在新版上发布的修订才会用于拟方。</view>
+      <button wx:if="{{!editing}}" size="mini" disabled="{{busy}}" bindtap="upgrade">启用经验库 v2.0.0</button>
+    </block>
     <view wx:if="{{historyView === 'list'}}" class="card tint tone-0">
       <view class="name">版本历史</view>
       <button size="mini" disabled="{{busy}}" bindtap="load">返回编辑器</button>

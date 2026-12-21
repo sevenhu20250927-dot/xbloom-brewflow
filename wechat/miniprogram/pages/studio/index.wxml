@@ -47,6 +47,7 @@
       <view wx:if="{{gear}}" class="line">{{gearName}} · 研磨度 {{plannedSetting}}</view>
       <view wx:else class="line">全 xBloom · 内置研磨与冲煮</view>
       <picker range="{{drippers}}" range-key="name" value="{{dripperIndex}}" bindchange="chooseDripper" disabled="{{!!busy}}"><view class="field">滤杯 · {{drippers[dripperIndex].name}} ›</view></picker>
+      <input class="field" value="{{filter}}" placeholder="滤纸型号（选填，用于比较历史杯）" maxlength="60" bindinput="setFilter" disabled="{{!!busy}}"/>
       <picker range="{{doses}}" value="{{doseIndex}}" bindchange="chooseDose" disabled="{{!!busy}}"><view class="field">粉量 · {{doses[doseIndex]}} g</view></picker>
       <view wx:if="{{savedRecipes.length}}" class="section">沿用已存配方</view>
       <button wx:for="{{savedRecipes}}" wx:key="id" data-id="{{item.id}}" bindtap="showSaved" disabled="{{!!busy}}">{{item.title}} · {{item.date}}</button>
@@ -119,6 +120,7 @@
     <view>{{modes[modeIndex].text}} · {{draft.payload.doseGrams}} g</view>
     <view wx:if="{{gear}}" class="line">{{gearName}} · 研磨度 {{plannedSetting}}</view>
     <view class="line">滤杯 · {{drippers[dripperIndex].name}}</view>
+    <view wx:if="{{filter}}" class="line">滤纸 · {{filter}}</view>
     <block wx:if="{{modeIndex !== 2}}">
       <view class="switch"><text>预热并润纸 · 92℃ / {{rinseMl}} ml</text><switch color="#49666b" checked="{{rinse}}" bindchange="toggleRinse" disabled="{{!!busy || rinseDone}}"/></view>
       <view wx:if="{{rinse && !rinseDone}}">

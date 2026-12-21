@@ -494,7 +494,7 @@ test('从器材设置到 DeepSeek 请求：首拟和修方仅带当杯磨与滤�
     assert.equal(opts.method,'POST')
     const msg=opts.data.messages[0].content
     prompts.push(msg)
-    const content=msg.split('\n输出 JSON，字段示例：')[1]
+    const content=require('./model-fixture.cjs')(msg)
     opts.success({statusCode:200,data:{choices:[{finish_reason:'stop',message:{content}}]}})
   }
   async function prepare(millId,dripperId) {

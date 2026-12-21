@@ -130,6 +130,22 @@ test('snapshots and settled cups resist replacement, duplicate migration does no
   assert.equal((await save(change('c40_brews',{...cup,consumption_g:30},4))).results[0].cloudOnly,true)
 })
 
+test('旧机可补记已知耗豆和保留滤纸，缺失新字段的改评不能抹掉排水、冷却',async()=>{
+  const {save,call} = archive()
+  const cup={id:'c',status:'completed',consumption_g:null}
+  const feedback={id:'c-p1',brew_id:'c',person_id:1,note:'初评'}
+  await save(change('external_brews',{...cup,observations:{filter:'漂白滤纸'}}),
+    change('external_feedback',{...feedback,drainage:'slow',cooling:'worse'}))
+  const full = change('external_brews',{...cup,consumption_g:15},1)
+  const {results}=await save(full,change('external_feedback',{...feedback,note:'旧机改评'},2))
+  assert.equal(results[0].revision,3)
+  assert.equal(results[1].cloudOnly,true)
+  assert.equal((await save(full)).results[0].revision,3)
+  const detail=async(table,id)=>(await call('alice','detail',{table,id})).value
+  assert.equal((await detail('external_brews','c')).observations.filter,'漂白滤纸')
+  assert.equal((await detail('external_feedback','c-p1')).cooling,'worse')
+})
+
 test('invalid changes and embedded private data are rejected before the batch is written',async()=>{
   const {save,call} = archive()
   for (const invalid of [

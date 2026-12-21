@@ -33,6 +33,20 @@ test('fictional desktop and phone deduct against one balance, and retry only onc
   await changeAG('old-ag-edit',{ag_color:95,ag_estimated:false},{ag_color:90,ag_estimated:true})
   assert.deepEqual([cloudBean().ag_color,cloudBean().ag_source],[95,'measured'])
   await assert.rejects(changeAG('invalid-source',{ag_source:'guess'},{ag_source:'measured'}),/AG 来源无效/)
+  const label={...cloudBean(),ag_source:'label',ag_basis:'袋标粉色',brew_notes:'本批滞流'}
+  await apply(beanChange(cloudBean(),label,'saveBean','read-label'))
+  await apply(beanChange(label,{...label,ag_color:94},'saveBean','edit-label'))
+  assert.deepEqual([cloudBean().ag_color,cloudBean().ag_source,cloudBean().ag_estimated],[94,'label',false])
+  const oldEdit=await changeAG('legacy',{ag_estimated:true,origin:'模拟产地'},{ag_estimated:false})
+  assert.deepEqual([cloudBean().ag_source,cloudBean().ag_estimated],['label',false])
+  const expectedAccount=(await api.main({action:'identity'})).account
+  const legacyCard={...bean,name:'改名',remaining_grams:25,ag_color:94,ag_estimated:false}
+  const updated=await api.main({action:'save',expectedAccount,expected:oldEdit.revision,bean:legacyCard})
+  assert.deepEqual([cloudBean().ag_source,cloudBean().ag_basis,cloudBean().brew_notes],['label','袋标粉色','本批滞流'])
+  await api.main({action:'save',expectedAccount,expected:updated.revision,bean:{...legacyCard,ag_basis:'',brew_notes:''}})
+  assert.deepEqual([cloudBean().ag_basis,cloudBean().brew_notes],['',''])
+  await apply(phone)
+  assert.equal(cloudBean().remaining_grams,25)
   owner='other'
   assert.equal((await apply({id:'bag',op:'borrow',delta:-5})).conflict,true)
 })

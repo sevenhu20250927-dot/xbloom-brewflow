@@ -19,7 +19,7 @@ async function installedEdition() {
     if (previous?.release) return previous
     const old = previous || legacy
     const next = {...editions.baseline,revision:old.revision+1,publishedAt:new Date().toISOString(),
-      summary:'安装 v1.9.9，水洗豆按 AG 来源选型，估值优先四段'}
+      summary:'安装 v2.0.0，按豆批和实杯选型，区分整体与尾段反馈'}
     const table = tx.collection('brew_knowledge')
     await table.doc('r'+old.revision).set({data:{...old,release:'v1.9.4'}})
     await table.doc('current').set({data:next})
@@ -77,7 +77,8 @@ exports.main = async (event = {}) => {
     let release = old.release
     const target = event.target === undefined ? old.revision-1 : event.target
     if (upgrade) {
-      if (old.release === editions.baseline.release) return {error:'当前已是 v1.9.9'}
+      if (event.targetRelease !== editions.baseline.release) return {error:'启用的经验库版本与当前客户端不一致，请更新小程序后再确认。'}
+      if (old.release === editions.baseline.release) return {error:'当前已是 v2.0.0'}
       release = editions.baseline.release
       content = editions.baseline.content
     } else if (restore) {
@@ -91,7 +92,7 @@ exports.main = async (event = {}) => {
     if (old.content === content && old.release === release) return {error:'正文没有改动'}
     const next = {revision:old.revision+1,release,content,editor,publishedAt:new Date().toISOString()}
     if (restore) next.restoredFrom = target
-    else if (upgrade) next.summary = '启用 v1.9.9，水洗豆按 AG 来源选型，估值优先四段'
+    else if (upgrade) next.summary = '启用 v2.0.0，按豆批和实杯选型，区分整体与尾段反馈'
     else if (event.summary?.trim()) next.summary = event.summary.trim()
     await table.doc('r'+old.revision).set({data:old})
     await table.doc('current').set({data:next})

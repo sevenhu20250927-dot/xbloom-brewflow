@@ -2,7 +2,7 @@
 
 **一一从这里开始。** 在 WorkBuddy 新建本地任务，选择一个准备用来放项目的文件夹，把这份文件和下面这段话一起发给 AI。已有项目就选择仓库根目录。[WorkBuddy 工作目录说明](https://www.codebuddy.ai/docs/zh/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/Task-Bar)
 
-> 我是烘焙师尹壹壹。请按这份手册接手 xbloomBrew 微信小程序。这次允许你拉取小程序分支、生成本地资料，并用虚构豆卡运行手册里的离线对照。请告诉我拿到的分支和版本，再用两行对比说明：同样是水洗、AG 94、青柠和白茶，仅改变 AG 的来源，为什么一张走四段，另一张走五段？告诉我哪一步实际跑过。改规则、联网调用 DeepSeek、发布或操作咖啡机，等我另行提出。
+> 我是烘焙师尹壹壹。请按这份手册接手 xbloomBrew 微信小程序。这次允许你拉取小程序分支、生成本地资料，并用虚构豆卡运行手册里的离线对照。请告诉我拿到的分支和版本，再用两行对比说明：同为水洗、袋标 AG 94，什么样的同批依据会让四段改选五段？告诉我哪一步实际跑过。改规则、联网调用 DeepSeek、发布或操作咖啡机，等我另行提出。
 
 ## 1．先在一一的电脑上打开正确的工程
 
@@ -30,21 +30,21 @@ flowchart TD
     F --> G[制作人在手机审方]
 ```
 
-个人 DeepSeek 路径会取**同一支豆**的冲煮记录和经验，品饮反馈还会筛选到**这位品饮人**。手机优先取云端当前经验库，读取失败时用最近缓存，再无缓存才用随包原版。查某一杯时，以该杯配方上标明的版本和修订为准。制作台还有独立的「本地规则」简易草案；验收这张图里的选型时，使用下面的拟方校验测试。[拟方入口](miniprogram/lib/planning.js) · [经验库取版](miniprogram/lib/published-knowledge.js)
+个人 DeepSeek 路径会取**同一支豆**的冲煮记录和经验，品饮反馈还会筛选到**这位品饮人**。手机优先取云端当前经验库，读取失败时用最近缓存，云端或缓存与 v2.0.0 不匹配时用随包原版。查某一杯时，以该杯配方上标明的版本和修订为准。制作台还有独立的「本地规则」简易草案；验收这张图里的选型时，使用下面的拟方校验测试。[拟方入口](miniprogram/lib/planning.js) · [经验库取版](miniprogram/lib/published-knowledge.js)
 
-### 第一个离线验收 · 数字相同，来源不同
+### 第一个离线验收 · 同一张豆卡，补充同批依据
 
-两张**虚构豆卡**均为普通热饮、水洗、AG 94、青柠与白茶，首杯，没有同豆历史，也没有指定段数。下表是 v1.9.9 的预期行为。
+虚构普通水洗热饮豆卡，袋标 AG 94，首杯，无同豆历史或指定段数。按经验库 v2.0.0 的原则比较。
 
-| 只改这一项 | 首选 | 给一一的解释 |
+| 同批资料 | 首选 | 给一一的解释 |
 | --- | --- | --- |
-| AG 来自估算，或旧卡未注明来源 | ① 四段 | 颜色深浅尚未核实，先用四段。若想改选五段，要有当杯明确指令或支持增加萃取的同豆品饮原话。 |
-| AG 由袋标明确给出，或已经实测 | ③ 五段 | 对这张豆卡，可靠的 AG 加上青柠、白茶的风味线索支持五段，首杯也适用。 |
+| 仅有产区、海拔和花茶风味 | ① 四段 | 水洗确认 AG 在 90 至不足 95 之间，风味词本身无法证明难萃。 |
+| 同批冲煮依据明确写着「本批难萃取」 | ③ 五段 | 有了该批次需要加强萃取的依据，换结构时一并复核研磨与注水节奏。 |
 
-在仓库根目录用 Node.js 运行下面一项即可。它在本地构造模型回复，检查实际注水段数、改选理由和引用。回报时写明测试名、通过或失败，以及实际调用外部服务的情况。
+在仓库根目录用 Node.js 做本地选型对照，回报测试名和实际结果。
 
 ```sh
-node --test --test-name-pattern="AG provenance" wechat/tests/brew-knowledge.test.cjs
+node --test --test-name-pattern="水洗看同批资料" wechat/tests/principles.test.cjs
 ```
 
 ## 3．一一提需求时，WorkBuddy 应该改哪里
@@ -53,7 +53,7 @@ node --test --test-name-pattern="AG provenance" wechat/tests/brew-knowledge.test
 | --- | --- | --- |
 | 改点单、制作台或记录页 | [页面目录](miniprogram/pages/) 下的 `menu`、`studio`、`records` | 对应页面的前后截图，能从原入口完成那一步。 |
 | 改经验库的一段说明 | 小程序「AI 设置 → 经验库管理」，由已绑定的管理员预览差异、发布修订 | 在版本历史里看到新旧正文和修订号。 |
-| 改什么豆选四段或五段 | [烘焙师选型原文](knowledge/v1.9.9/selection.md)、[骨架参数](knowledge/v1.9.9/skeleton_rules.py)、[风味与证据词](knowledge/v1.9.9/evidence.json) → [程序选型](miniprogram/lib/skeleton-selection.js) → [拟方与校验](miniprogram/lib/plan-contract.js) | 给一一看一张应当改选的豆卡，再看一张仍应照旧选的豆卡。核对草稿实际有几段、引用了哪句话。 |
+| 改什么豆选四段或五段 | [烘焙师选型原文](knowledge/v2.0.0/rulebook.md)、[风味与证据词](knowledge/v2.0.0/evidence.json)、[骨架参数](miniprogram/lib/plan-payload.js) → [程序选型](miniprogram/lib/skeleton-selection.js) → [拟方与校验](miniprogram/lib/plan-contract.js) | 给一一看一张应当改选的豆卡，再看一张仍应照旧选的豆卡。核对草稿实际有几段、引用了哪句话。 |
 | 改豆库或账号同步 | [私人豆库云函数](cloudfunctions/privateInventory/) 和[账号隔离测试](tests/private-accounts.test.cjs) | 用两个模拟账号验证，各自只能读写自己的豆卡。点单时切换品饮人只影响这杯给谁喝。 |
 | 改设备连接或冲煮记录 | [蓝牙连接](miniprogram/lib/ble.js)、[机器协议](miniprogram/lib/protocol.js)、[设备模拟测试](tests/remembered-device.test.cjs) | 分别说明模拟回执与实机观察。真实研磨、出水或冲煮由现场制作人对当杯明确确认开始。 |
 

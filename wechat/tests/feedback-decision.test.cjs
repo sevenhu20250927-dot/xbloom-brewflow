@@ -25,6 +25,8 @@ test('还行先单变量，连续同毛病且明确无改善才换；满意继�
   const now = cup('now','ok',{sour:'sharp'}), old=cup('old','ok',{sour:'sharp'})
   assert.equal(decide([now,old]).axis,'grind')
   now.feedback.improvement='same'
+  assert.equal(decide([now,old]).action,'tune')
+  Object.assign(now.feedback,{drainage:'clear',cooling:'weak'})
   assert.equal(decide([now,old]).skeleton,'③')
   assert.equal(decide([now,old]).action,'switch')
   now.feedback.improvement='better'
@@ -32,10 +34,10 @@ test('还行先单变量，连续同毛病且明确无改善才换；满意继�
   assert.equal(decide([cup('now','good')]).action,'keep')
 })
 test('bad 换向、粒径豁免和换后止损',()=>{
-  assert.equal(decide([cup('1','bad',{thin:'all',sour:'sharp'})]).skeleton,'③')
-  assert.equal(decide([cup('1','bad',{thin:'all',bitter:'late'})]).skeleton,'②')
-  assert.equal(decide([cup('1','bad',{sour:'sharp',astringent:'gritty'})]).axis,'rpm')
-  assert.equal(decide([cup('1','bad',{thin:'all',astringent:'dry'})]).axis,'grind')
+  assert.equal(decide([cup('1','bad',{thin:'all',sour:'sharp'},{drainage:'clear'})]).skeleton,'③')
+  assert.equal(decide([cup('1','bad',{thin:'all',bitter:'late'})]).action,'keep')
+  assert.equal(decide([cup('1','bad',{sour:'sharp',astringent:'gritty'})]).action,'keep')
+  assert.equal(decide([cup('1','bad',{thin:'all',astringent:'dry'})]).action,'keep')
   let recent=cup('2','bad',{bitter:'rising'}, {},'②')
   let earlier=cup('1','bad',{bitter:'rising'})
   assert.equal(decide([recent,earlier]).action,'stop')
@@ -98,7 +100,7 @@ test('采样时长差异不覆盖品饮反馈，长时间采样缺失仍提示�
   const samples = [0,1,3].map(t=>({elapsedS:t,cupG:t,waterMl:t,stage:1}))
   const sparse = curveSnapshot({samples,machine_completion:'program_ended'},{recipe:{grandWater:15}})
   assert.deepEqual(sparse.flags,[])
-  const c = cup('now','bad',{thin:'all'})
+  const c = cup('now','bad',{thin:'all'},{drainage:'clear',cooling:'weak'})
   c.brew.observations = {curve_snapshot:sparse}
   assert.equal(decide([c]).action,'switch')
   samples.push({elapsedS:40,cupG:10,waterMl:15,stage:1})
@@ -128,21 +130,20 @@ test('估值低不能证明中深烘，实测与明确标注可选专用骨架�
   assert.match(conflict.userMessage,/审核/)
 })
 
-test('方案二场景和六组毛病给出一个可执行的下一步',()=>{
-  for (const [defect,detail,axis,delta] of [
-    ['sour','sharp','grind',-1], ['sour','nosweet','temperature',2], ['sour','green','temperature',2],
-    ['thin','all','grind',-1], ['thin','tail','distribution',5], ['thin','empty','temperature',2],
-    ['bitter','burnt','temperature',-2], ['bitter','rising','grind',2], ['bitter','late','tail_flow',-0.1],
-    ['astringent','tight','agitation',0], ['astringent','dry','grind',2], ['astringent','gritty','rpm',-10]
+test('按位置、方向和反证选变量，混合症状保留复核',()=>{
+  for (const [details,axis,sign] of [
+    [{sour:'sharp'},'grind',-1],[{sour:'nosweet'},'grind',-1],[{thin:'empty'},'grind',-1],
+    [{bitter:'rising'},'grind',1],[{bitter:'burnt'},'temperature',-1],[{muddy:'murky'},'grind',1],
+    [{bitter:'finish'},'tail_temperature',-1],[{muddy:'stale'},'tail_temperature',-1],
+    [{thin:'finish'},'tail_temperature',1],[{astringent:'dry'},'grind',1],
+    [{sour:'sharp',thin:'all'},'grind',-1],[{bitter:'rising',astringent:'dry'},'grind',1]
   ]) {
-    const d=decide([cup('cup','ok',{[defect]:detail})])
-    assert.deepEqual([d.action,d.axis,d.delta],['tune',axis,delta],defect+' '+detail)
+    const d=decide([cup('cup','ok',details)])
+    assert.deepEqual([d.action,d.axis,Math.sign(d.delta)],['tune',axis,sign])
   }
-  for (const [details,axis] of [
-    [{sour:'sharp',thin:'all'},'grind'],[{bitter:'late',astringent:'dry'},'grind'],
-    [{sour:'nosweet',bitter:'late'},'distribution'],[{thin:'tail',bitter:'late'},'temperature'],
-    [{thin:'all',astringent:'tight'},'grind'],[{sour:'sharp',astringent:'tight'},'rpm']
-  ]) assert.equal(decide([cup('pair','ok',details)]).axis,axis)
+  for (const d of [{thin:'tail'},{bitter:'cool'},{sour:'green'},{astringent:'gritty'},
+    {sour:'nosweet',bitter:'late'},{thin:'all',astringent:'tight'},{sour:'sharp',astringent:'dry'}])
+    assert.equal(decide([cup('pair','ok',d)]).action,'keep')
 })
 test('只统计同段连续测得的注水中断；固件正常拆段和尾段旁通不判事故',()=>{
   const samples = [0,4,4,4,8].map((v,t)=>({elapsedS:t,cupG:t,waterMl:v,stage:1}))
@@ -153,13 +154,13 @@ test('只统计同段连续测得的注水中断；固件正常拆段和尾段�
   assert.ok(!trace(130,0).flags.includes('stage_split'))
 })
 test('专用发酵/冰骨架遵循规则本编号；不用反馈跨越已知专用边界',()=>{
-  const heavy = {...bean,process:'厌氧日晒',flavor:'朗姆酒 果酱',roast_age_days:100}
+  const heavy = {...bean,process:'厌氧日晒',flavor:'强烈酒糟味贯穿整杯',roast_age_days:100}
   const agedHeavy = decide([],{bean:heavy})
   assert.deepEqual([agedHeavy.skeleton,agedHeavy.target_ratio,agedHeavy.bypass_ml],['⑤',13,40])
   const ice = decide([],{bean:heavy,goal:'冰饮'})
   assert.deepEqual([ice.skeleton,ice.target_ratio,ice.bypass_ml],['⑥',10,0])
   const keptWash={...bean,process:'浸渍水洗',flavor:'白花 红茶'}
-  assert.equal(decide([cup('w','bad',{thin:'all'})],{bean:keptWash}).action,'stop')
+  assert.equal(decide([cup('w','bad',{thin:'all'})],{bean:keptWash}).action,'tune')
   const tooWeak=cup('w','ok',{thin:'all'},{concentration:'weak'})
   tooWeak.recipe.payload.recipe.grandWater=210
   assert.equal(decide([tooWeak]).reason_code,'ratio_limit')

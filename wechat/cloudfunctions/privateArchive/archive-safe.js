@@ -1,13 +1,13 @@
 // Shared with privateArchive. Cup traces use their own narrow schema. Never
 // upload the WeChat storage bank, request headers, pairing or API settings.
 const fields = {
-  beans:'id name roaster origin process variety roast_date storage_state flavor roast_level ag_color ag_estimated ag_source remaining_grams total_grams price_total desktop_details created_at updated_at retired notes',
+  beans:'id name roaster origin process variety roast_date storage_state brew_notes flavor roast_level ag_color ag_estimated ag_source ag_basis remaining_grams total_grams price_total desktop_details created_at updated_at retired notes',
   orders:'id bean_id person_id mode status revision note brew_id created_at updated_at',
   open_orders:'id order_id',
   order_requests:'id order_id bean_id mode',
   recipes:'id bean_id mode title payload skeleton reason_code c40 grinder rationale risks evidence goal source provenance parent_id created_at',
   brews:'id bean_id recipe_id order_id person_id mode status retry_of actual_clicks actual_setting selection_id observations consumption_g created_at finished_at',
-  feedback:'id bean_id brew_id person_id score scale score_scale text next_idea concentration verdict defects defect_detail note positive direction improvement revision created_at updated_at',
+  feedback:'id bean_id brew_id person_id score scale score_scale text next_idea concentration verdict defects defect_detail note positive direction improvement drainage cooling revision created_at updated_at',
   experiences:'id bean_id brew_id text created_at updated_at revision',
   preferences:'id person_id name preference_text recipe_prompt target_ratio bypass_ml bypass_percent archived created_at updated_at',
   equipment:'id model name axle recipe_prompt archived',
@@ -105,7 +105,7 @@ function archiveValue(table,value) {
   const base = table.replace(/^(c40|external)_(?=recipes$|brews$|feedback$|experiences$)/,'')
   if (!Object.prototype.hasOwnProperty.call(fields,base) || !value || typeof value !== 'object') throw Error('档案类型无效')
   const out = pick(value,fields[base])
-  if (out.observations) out.observations = pick(out.observations,'dripper consumption_source machine_completion note elapsed_s')
+  if (out.observations) out.observations = pick(out.observations,'dripper filter consumption_source machine_completion note elapsed_s')
   if (out.snapshot) out.snapshot = archiveValue(base === 'bean_versions' ? 'beans' : 'feedback',out.snapshot)
   if (out.desktop_details) out.desktop_details = pick(out.desktop_details,'country region producer lot_info roaster_recommendation estate plot batch')
   if (out.input?.bean) out.input = {...out.input,bean:archiveValue('beans',out.input.bean)}
@@ -126,6 +126,8 @@ const planKeys = ['id','order_id','order_revision','bean_id','person_id','parent
 const snapshots = new Set(['bean_versions','feedback_versions','plan_selections'])
 function canReplace(table,old,next) {
   if (snapshots.has(table)) return false
+  // Older phones strip these fields on restore. Only an explicit clear may erase an observation.
+  if (/(^|_)feedback$/.test(table)) return ['drainage','cooling'].every(k=>!old[k] || next[k]!==undefined)
   if (table === 'plan_versions') {
     return old.status === 'pending' && next.status !== 'pending' && planKeys.every(k=>old[k] === next[k])
   }

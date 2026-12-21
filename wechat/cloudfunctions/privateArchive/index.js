@@ -90,9 +90,12 @@ async function commit(owner,changes) {
     const head = await header(tx,owner)
     const results = []
     let latest = head.latest
-    for (const {table,id,value,expected,traces} of changes) {
+    for (const {table,id,value:submitted,expected,traces} of changes) {
       const old = await read(tx,owner,table,id)
       const current = old ? full(old) : null
+      // An older phone can settle a cup without knowing its filter. Keep both the result and the filter.
+      const value = /(^|_)brews$/.test(table) && current?.observations?.filter && submitted.observations?.filter === undefined
+        ? {...submitted,observations:{...submitted.observations,filter:current.observations.filter}} : submitted
       const result = {table,id,revision:old?.revision || 0}
       results.push(result)
       // Two devices can independently recover the same initial bean at different times.

@@ -236,7 +236,7 @@ async function apply(db, action, p, viewer) {
     const ag = agProvided ? number(a.ag_color, 'AG 色值', 150) : 90
     const receivedSource = p.ag_source !== undefined
     if (receivedSource) {
-      check(['measured','estimated','missing'].includes(p.ag_source),'AG 来源无效')
+      check(['measured','label','estimated','missing'].includes(p.ag_source),'AG 来源无效')
       check(p.ag_source === 'missing' || agProvided,'请填写确认的 AG 色值')
     }
     const sameValue = prev && Number(prev.ag_color) === ag && agProvided
@@ -248,8 +248,9 @@ async function apply(db, action, p, viewer) {
       else source = a.ag_estimated === false ? 'measured' : 'estimated'
     }
     const bean = {...(prev || {}), id: prev ? prev.id : externalId || db.newId(), name, total_grams: total, remaining_grams: remaining,
-      ag_color: source === 'missing' ? 90 : ag, ag_estimated: source !== 'measured', ag_source:source, created_at: prev ? prev.created_at : now, updated_at: now}
+      ag_color: source === 'missing' ? 90 : ag, ag_estimated: !['measured','label'].includes(source), ag_source:source, created_at: prev ? prev.created_at : now, updated_at: now}
     for (const k of ['roaster','origin','process','flavor','roast_date','variety','roast_level','storage_state']) bean[k] = text(a[k], 1200)
+    for (const k of ['brew_notes','ag_basis']) if (p[k] !== undefined) bean[k] = text(p[k], 1200)
     if (a.price_total != null && a.price_total !== '') bean.price_total = number(a.price_total, '总价')
     return db.put('beans',bean)
   }
@@ -446,10 +447,13 @@ async function apply(db, action, p, viewer) {
     if (!p.verdict && !p.concentration && ('score' in p || 'text' in p || 'next_idea' in p)) {
       throw Error('品饮表已升级，请更新小程序后再保存。旧记录仍可查看。')
     }
-    const feedback = validateFeedback(p)
+    const observations = fields(old || {},['drainage','cooling'])
+    const feedback = validateFeedback({...observations,...p})
     const revision = old?.revision || 0
     if (old?.verdict && JSON.stringify(validateFeedback(old)) === JSON.stringify(feedback)) return old
     check(p.expected_revision === revision,'这条品饮已变更，请重新读取后保存')
+    // A blank selection is deliberate. Older forms omit the two fields.
+    for (const k of Object.keys(observations)) if (!feedback[k]) feedback[k] = ''
     // Legacy notes stay verbatim even when the person adds a structured assessment.
     const legacy = fields(old || {},['score','text','next_idea'])
     return db.put('feedback',{...legacy,...feedback,id:fk,brew_id:b.id,bean_id:b.bean_id,person_id:owner,

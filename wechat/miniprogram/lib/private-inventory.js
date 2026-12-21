@@ -49,6 +49,11 @@ function beanChange(old,bean,action,operation) {
     if (k==='remaining_grams' && action==='finishBrew') change.delta=bean[k]-old[k]
     else { change.set[k]=bean[k]; if (old) change.before[k]=old[k] ?? null }
   }
+  // A new reading from the same bag label must not be inferred to be a measurement.
+  if (old && change.set.ag_color !== undefined && bean.ag_source === 'label') {
+    change.set.ag_source = 'label'
+    change.before.ag_source = old.ag_source ?? null
+  }
   return change
 }
 async function cloudSnapshot(account) {
