@@ -281,8 +281,8 @@ async function syncInventory(resolve) {
   syncing.set(account,work)
   return work
 }
-function scheduleSync() {
-  if (!wx.cloud || getApp().globalData.cloudEnv) return
+function scheduleSync(app=getApp()) {
+  if (!wx.cloud || !app?.globalData || app.globalData.cloudEnv) return
   clearTimeout(syncTimer)
   syncTimer = setTimeout(async () => {
     try { await syncing.get((await localIdentity()).account); await syncInventory() } catch (_) { /* Local changes are retried on the next sync. */ }

@@ -1,5 +1,5 @@
 const original = require('./brew-knowledge')
-const baseline = {release:'v2.0.0',revision:0,content:original,editor:''}
+const baseline = {release:'v2.0.1',revision:0,content:original,editor:''}
 
 function activeEdition(edition = baseline) {
   return edition.release === baseline.release ? edition : {...baseline,offline:edition.offline}

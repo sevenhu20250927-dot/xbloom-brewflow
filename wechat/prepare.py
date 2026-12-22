@@ -6,7 +6,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 HERE = Path(__file__).resolve().parent
 client = HERE / "miniprogram/lib"
-release_dir = HERE / "knowledge/v2.0.0"
+release_dir = HERE / "knowledge/v2.0.1"
 text = (release_dir / "rulebook.md").read_text(encoding="utf-8").strip()
 words = json.loads((release_dir / "evidence.json").read_text(encoding="utf-8"))
 (client / "selection-data.js").write_text("module.exports = " + json.dumps(words, ensure_ascii=False, indent=2) + "\n", encoding='utf-8')

@@ -28,8 +28,7 @@
       </view>
       <radio-group wx:if="{{form.ag_color}}" class="row" bindchange="chooseAgSource">
         <label><radio color="#49666b" value="estimated" checked="{{form.ag_estimated}}"/>估值或待核实</label>
-        <label><radio color="#49666b" value="label" checked="{{form.ag_label}}"/>袋标</label>
-        <label><radio color="#49666b" value="measured" checked="{{!form.ag_estimated && !form.ag_label}}"/>实测</label>
+        <label><radio color="#49666b" value="measured" checked="{{!form.ag_estimated}}"/>实测/袋标</label>
       </radio-group>
       <view class="actions"><button class="primary" disabled="{{busy}}" loading="{{busy}}" bindtap="save">保存豆卡</button><button disabled="{{busy}}" bindtap="close">返回</button></view>
     </view>

@@ -4,8 +4,9 @@ App({
   globalData: {cloudEnv: config.useSharedWorkspace ? config.cloudEnv : '', rinseMl: 50},
   onShow() {
     if (!this.globalData.cloudEnv && config.cloudEnv && wx.cloud) {
-      store.resumeArchive()
-      store.scheduleSync()
+      // During the first onShow, getApp() may not yet return the registered instance.
+      store.resumeArchive(this)
+      store.scheduleSync(this)
     }
   },
   onLaunch() {

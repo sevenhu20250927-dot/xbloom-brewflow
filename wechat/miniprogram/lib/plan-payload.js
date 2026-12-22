@@ -43,39 +43,59 @@ function resize(payload,dose,ratio,bypass) {
 }
 
 function startingPayload(bean,dose,water,rpm=90,skeleton='①',aged=false) {
-  const method=require('./skeleton-selection').methodOf(bean)
+  const {methodOf,isHoney,affirmative}=require('./skeleton-selection')
+  const method=methodOf(bean)
+  const honey=isHoney(bean)
+  const ag=require('./feedback-decision').agSource(bean)==='measured' ? Number(bean.ag_color) : null
+  const age=bean.roast_age_days
+  const ordinary=!aged && ['①','③'].includes(skeleton)
+  const fresh=ordinary && Number.isInteger(age) && age>=0 && age<7
+  const caution=/堵塞|滞流|尾涩|尾杂|凉(?:了|后)(?:反而)?更好喝/.test(affirmative(bean.brew_notes).join('，'))
   const washed = method==='水洗'
   const natural = method==='日晒'
-  const dark = bean.ag_color != null && bean.ag_estimated === false && Number(bean.ag_color)<75
+  const dark = ag!=null && ag<75
   let weights=[45,65,65,65], temps=dark?[90,88,87,85]:[93,92,92,90]
   let pauses=natural?[12,12,10,0]:[12,16,12,0]
-  let grind=dark?55:washed?50:/蜜|honey/i.test(bean.process||'')?51:52
+  let grind=dark?55:washed?50:natural?52:honey?51:52
+  if (ordinary && !dark && ag!=null) grind+=ag<85?1:ag>=95 && !caution?-1:0
   if (skeleton==='③') {
-    weights=[50,50,50,50,40]; temps=[93,92,92,92,90]; pauses=[14,18,15,13,0]; grind+=1
+    weights=[50,50,50,50,40]; temps=[93,92,92,92,90]; pauses=caution?[13,15,13,12,0]:[14,18,15,13,0]; grind+=ag>=95 && !caution?2:1
   } else if (skeleton==='⑤') {
     weights=[3*dose,(water-3*dose)/2,(water-3*dose)/2]; temps=[91,91,90]; pauses=[45,12,0]; grind+=2
   } else if (skeleton==='⑥') {
     weights=[1,1,1]; temps=[92,92,91]; pauses=[25,12,0]; grind-=8
   } else if (skeleton==='⑦') {
     weights=[40,70,65,65]; temps=[90,88,87,85]; grind=55
+    if (/^(?:深烘(?:焙)?|dark(?: roast)?)$/i.test(String(bean.roast_level||'').trim())) temps=temps.map(t=>t-5)
   } else if (skeleton==='④') {
     weights=[40,70,65,65]; temps=[95,95,94,94]; pauses=[12,12,10,0]; grind+=3
   } else if (aged) {
     weights=[30,55,55,55]; pauses=natural?[15,10,8,0]:[15,14,10,0]
   }
-  // Offline starting point only. Scale contact relative to the current programme.
-  if (washed && skeleton==='①' && !aged && bean.ag_estimated===false && bean.ag_color>=90 && bean.ag_color<95 &&
-      !/堵塞|滞流|尾涩/.test(bean.brew_notes||'')) {
+  // Shared reference for local and model planning. Scale contact relative to the current programme.
+  if (ordinary && skeleton==='①' && ag>=88 && !caution) {
+    if (natural) pauses=[14,14,12,0]
+    else if (honey) pauses=washed?[13,17,14,0]:[13,16,13,0]
+    else if (washed) pauses=[13,18,14,0]
+  }
+  if (washed && skeleton==='①' && ordinary && ag>=90 && ag<95 && !caution) {
     // Use the comparable mid-pour rest as a scale. Less headroom at higher doses.
     const headroom=pauses[1]*Math.min(1,15/dose)
-    const extra=Math.round(headroom*(bean.ag_color-90)/5)
+    const extra=Math.round(headroom*(ag-90)/6)
     const middle=Math.round(extra/2)
     pauses[1]+=middle
     pauses[2]+=extra-middle
   }
+  if (ordinary && dose>=18) pauses[0]=Math.max(pauses[0],25)
+  if (fresh) {
+    grind++
+    temps=temps.map(t=>t-1)
+    pauses[0]=Math.max(pauses[0],15)
+    if (!caution) pauses[1]+=age<=3?10:age<=5?7:5
+  }
   const volumes=allocation(weights,water)
   return {cupType:'xdripper',doseGrams:dose,recipe:{grinderSize:grind,rpm,grandWater:water,
-    pours:volumes.map((volume,i)=>({volume,temperature:temps[i],flowRate:i?3.5:3,pattern:i===volumes.length-1?1:2,
+    pours:volumes.map((volume,i)=>({volume,temperature:temps[i],flowRate:i && !fresh?3.5:3,pattern:i===volumes.length-1?1:2,
       pausing:pauses[i],vibBefore:false,vibAfter:false}))}}
 }
 
@@ -92,7 +112,7 @@ function adjustOne(payload,decision,mode) {
     if (value===r[key]) return atLimit
     r[key]=value
   } else if (axis==='tail_temperature' || axis==='temperature') {
-    const stages=axis==='temperature'?r.pours:r.pours.slice(2)
+    const stages=axis==='temperature'?r.pours:r.pours.slice(-2)
     const shift=stages.map(p=>{
       const t=p.temperature
       if (t===20) return t

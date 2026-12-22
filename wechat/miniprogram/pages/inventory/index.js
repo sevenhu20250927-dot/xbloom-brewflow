@@ -15,7 +15,7 @@ const labels = {total_grams:'总克数',remaining_grams:'剩余克数',price_tot
 const cardFields = ['id',...textFields.map(f => f.key),...Object.keys(labels),'ag_estimated','ag_source','roast_date']
 function asForm(bean = {}) {
   const source = agSource(bean)
-  const f = {ag_estimated:!['measured','label'].includes(source),ag_label:source==='label'}
+  const f = {ag_estimated:source!=='measured'}
   for (const k of cardFields) {
     if (k === 'id' || k === 'ag_estimated' || k === 'ag_source') continue
     f[k] = bean[k] == null || (k === 'ag_color' && source === 'missing') ? '' : String(bean[k])
@@ -38,7 +38,7 @@ function checked(form, allowUnknownTotal) {
   if (data.total_grams != null && data.remaining_grams > data.total_grams) throw Error('剩余克数不能大于总克数')
   if (data.ag_color > 150) throw Error('AG 色值超出范围')
   data.ag_estimated = !form.ag_color.trim() || form.ag_estimated
-  data.ag_source = form.ag_color.trim() ? (data.ag_estimated ? 'estimated' : form.ag_label ? 'label' : 'measured') : 'missing'
+  data.ag_source = form.ag_color.trim() ? (data.ag_estimated ? 'estimated' : 'measured') : 'missing'
   data.roast_date = form.roast_date || ''
   return data
 }
@@ -96,7 +96,7 @@ Page({
     const sorted = byAge(rows,day,this.data.sortOrder)
     this.setData({consumedCount,stockCount:beans.length-consumedCount,summary:stockSummary(rows),
       beanList:sorted.map(b => ({...beanCard(b,day),storage:b.storage_state,remaining_grams:b.remaining_grams,
-        agLabel:agSource(b) === 'missing' ? '未提供' : b.ag_color + (agSource(b) === 'measured' ? '（实测）' : agSource(b)==='label' ? '（袋标）' : '（估值或待核实）'),
+        agLabel:agSource(b) === 'missing' ? '未提供' : b.ag_color + (agSource(b) === 'measured' ? '（实测/袋标）' : '（估值或待核实）'),
         totalLabel:b.total_grams == null ? '未知' : b.total_grams + ' g'}))})
   },
   chooseLayout,toggleBeanDetails,
@@ -175,11 +175,11 @@ Page({
     const field = e.currentTarget.dataset.field
     const value = e.detail.value
     if (field === 'ag_color' && !value) {
-      this.setData({'form.ag_color':'','form.ag_estimated':true,'form.ag_label':false})
+      this.setData({'form.ag_color':'','form.ag_estimated':true})
     } else this.setData({['form.'+field]:value})
   },
   chooseAgSource(e) {
-    this.setData({'form.ag_estimated':e.detail.value === 'estimated','form.ag_label':e.detail.value === 'label'})
+    this.setData({'form.ag_estimated':e.detail.value === 'estimated'})
   },
   clearDate(){ this.setData({'form.roast_date':''}) },
   close(){ if (!this.data.busy) this.setData({editing:false,error:'',importList:[],selected:0}) },

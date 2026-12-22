@@ -80,8 +80,8 @@ test('首稿四段，要求五段后拒收四段，重拟五段，原文与审�
   assert.deepEqual([first,rejected,last].map(r=>r.parent_version_id),[null,first.id,first.id])
   assert.equal(new Set(versions.map(r=>r.id)).size,3)
   for (let i=0;i<versions.length;i+=2) assert.equal(versions[i].id,versions[i+1].id)
-  assert.deepEqual(last.knowledge,{release:'v2.0.0',revision:0})
-  assert.match(last.draft.provenance,/v2\.0\.0 原版.*版本不匹配/)
+  assert.deepEqual(last.knowledge,{release:'v2.0.1',revision:0})
+  assert.match(last.draft.provenance,/v2\.0\.1 原版.*版本不匹配/)
   assert.equal(last.input.preference.recipe_prompt,'保留花香')
   assert.equal(last.draft.payload.recipe.pours.length,5)
   assert.equal(JSON.parse(last.raw_reply).payload.recipe.grandWater,undefined)
@@ -91,14 +91,14 @@ test('首稿四段，要求五段后拒收四段，重拟五段，原文与审�
 
 test('同版云端修订的拟方依据与档案版本一致',async t=>{
   const {page,versions} = fixture(t)
-  published.forPlanning.mock.mockImplementation(async()=>({release:'v2.0.0',revision:9,content:'离线模拟经验'}))
+  published.forPlanning.mock.mockImplementation(async()=>({release:'v2.0.1',revision:9,content:'离线模拟经验'}))
   page.setData({useAI:true})
   wx.request = opts=>reply(opts,JSON.stringify(example(opts)))
   await page.generate()
   const saved=versions.at(-1)
   assert.equal(saved.status,'succeeded',saved.error)
-  assert.deepEqual(saved.knowledge,{release:'v2.0.0',revision:9})
-  assert.match(saved.draft.provenance,/v2\.0\.0 · 修订 9/)
+  assert.deepEqual(saved.knowledge,{release:'v2.0.1',revision:9})
+  assert.match(saved.draft.provenance,/v2\.0\.1 · 修订 9/)
 })
 
 test('截断和错误 JSON 留下实际正文，网络超时不补写回复，均不能进入审核',async t=>{

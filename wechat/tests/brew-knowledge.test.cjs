@@ -248,7 +248,7 @@ test('personal draft and revision use published text, then cached text offline; 
   offline = true
   assert.match((await plan(options)).provenance,/修订 3（未连接云端）/)
   cache.clear()
-  assert.match((await plan(options)).provenance,/v2.0.0 原版（未连接云端）/)
+  assert.match((await plan(options)).provenance,/v2.0.1 原版（未连接云端）/)
 })
 
 test('admin history pages keep immutable snapshots and record a restore from any older edition',async()=>{
@@ -304,7 +304,7 @@ test('history page compares the selected text with its predecessor and the lates
   await f.call('a',{action:'publish',expected:3,content:'首段\n新参数\n保留段\n新增段'})
   await call('historyPage',{})
   await call('showVersion',{revision:3})
-  assert.equal(page.data.selected.title,'v2.0.0 · 修订 3')
+  assert.equal(page.data.selected.title,'v2.0.1 · 修订 3')
   assert.equal(page.data.canRestore,true)
   await call('compareVersion',{with:'previous'})
   assert.deepEqual(page.data.blocks.map(b=>[b.removed,b.added]),[['旧参数','新参数']])
@@ -317,7 +317,7 @@ test('install preserves an edited legacy head and repeated reads keep one releas
   await f.db.collection('brew_knowledge').doc('current').set({data:{revision:7,content:'旧版管理员修改',editor:'Seven'}})
   const get=async()=> (await f.call('guest',{action:'read'})).edition
   const head=await get()
-  assert.equal(head.release,'v2.0.0')
+  assert.equal(head.release,'v2.0.1')
   assert.equal(head.revision,8)
   assert.equal(head.content,baseline.content)
   assert.equal((await get()).revision,8)
@@ -338,7 +338,7 @@ test('admin upgrades an edited v1.9.7 head, archives it and can restore its text
     assert.deepEqual((await f.call('guest',{action:'read'})).edition,old)
   }
   const next=await f.call('admin',{action:'upgrade',expected:6,targetRelease:baseline.release})
-  assert.equal(next.edition.release,'v2.0.0')
+  assert.equal(next.edition.release,'v2.0.1')
   assert.equal((await f.call('admin',{action:'version',revision:6})).edition.content,old.content)
   assert.equal((await f.call('admin',{action:'upgrade',expected:6,targetRelease:baseline.release})).conflict,true)
   await f.call('admin',{action:'restore',expected:7,target:6})

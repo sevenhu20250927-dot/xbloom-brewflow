@@ -13,7 +13,7 @@ function parseLabel(raw) {
     if (typeof value.ag_color === 'number' && value.ag_color >= 0 && value.ag_color <= 150) {
       bean.ag_color = value.ag_color
       bean.ag_estimated = false
-      bean.ag_source = 'label'
+      bean.ag_source = 'measured'
     }
     if (typeof value.roast_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.roast_date)) {
       const ms = Date.parse(value.roast_date)

@@ -213,3 +213,41 @@ test('private inventory checks its own WeChat context before accepting a sync',a
   await assert.rejects(server.main({action:'save',expectedAccount:b}),/账号已改变/)
   await assert.rejects(server.main({action:'save'}),/更新小程序/)
 })
+
+test('豆卡合并实测和袋标，兼容旧来源、估值和未提供',t=>{
+  const fs=require('node:fs')
+  const file=require.resolve('../miniprogram/pages/inventory/index')
+  const ui=fs.readFileSync(file.replace(/\.js$/,'.wxml'),'utf8')
+  const group=ui.match(/<radio-group[^>]*chooseAgSource[^>]*>([\s\S]*?)<\/radio-group>/)[1]
+  assert.equal(group.match(/<radio /g).length,2)
+  assert.ok(group.includes('实测/袋标'))
+  const prev=global.Page
+  let page
+  global.Page=def=>{page=def}
+  try {delete require.cache[file];require(file)} finally {global.Page=prev}
+  page.setData=patch=>{
+    for (const [k,v] of Object.entries(patch)) {
+      if (k.startsWith('form.')) page.data.form[k.slice(5)]=v
+      else page.data[k]=v
+    }
+  }
+  page.data.operator=true
+  const wxBefore=global.wx
+  t.after(()=>{global.wx=wxBefore})
+  global.wx={pageScrollTo(){}}
+  for (const ag_source of ['measured','label','estimated','missing']) {
+    page.beans=[{id:'b',name:'豆',remaining_grams:30,ag_source,ag_color:95}]
+    page.filter('')
+    const expected=ag_source==='missing'?'未提供':ag_source==='estimated'?'95（估值或待核实）':'95（实测/袋标）'
+    assert.equal(page.data.beanList[0].agLabel,expected)
+    page.edit({currentTarget:{dataset:{id:'b'}}})
+    assert.equal(page.data.form.ag_estimated,['estimated','missing'].includes(ag_source))
+    if (ag_source==='missing') assert.equal(page.data.form.ag_color,'')
+  }
+  page.chooseAgSource({detail:{value:'measured'}})
+  assert.equal(page.data.form.ag_estimated,false)
+  page.update({currentTarget:{dataset:{field:'ag_color'}},detail:{value:''}})
+  assert.equal(page.data.form.ag_estimated,true)
+  const {parseLabel}=require('../miniprogram/lib/bean-photo')
+  assert.equal(parseLabel('{"ag_color":95}').ag_source,'measured')
+})

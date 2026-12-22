@@ -26,7 +26,7 @@ function archiveClient(queuedLocal,identity) {
   const running = new Map()
   const errors = new Map()
   let timer, restoring
-  const enabled = () => !!config.cloudEnv && !config.useSharedWorkspace && !getApp().globalData.cloudEnv
+  const enabled = (app=getApp()) => !!config.cloudEnv && !config.useSharedWorkspace && !!app?.globalData && !app.globalData.cloudEnv
   const local = (who,fn) => queuedLocal(who,'archive',fn)
   async function remote(who,action,params={}) {
     if (!enabled()) throw Error('仅私人模式可使用个人云档案')
@@ -160,8 +160,8 @@ function archiveClient(queuedLocal,identity) {
       } catch (_) { /* Durable pending entries retry on resume/reconnect. */ }
     },400)
   }
-  function resumeArchive() {
-    if (!wx.cloud || !enabled()) return
+  function resumeArchive(app) {
+    if (!wx.cloud || !enabled(app)) return
     // Existing phones can read their ledger immediately. Only a blank device
     // waits for the initial pull before showing an empty order or profile list.
     restoring = identity().then(async who=>{

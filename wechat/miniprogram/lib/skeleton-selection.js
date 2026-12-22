@@ -100,9 +100,12 @@ function sensory(bean) {
   return {terms,fermentation:strong?'强':hint?'有提示，强度待定':'未确认',body,cleanliness:'待实杯确认'}
 }
 
+function isHoney(bean) {
+  return /蜜处理|蜜處理|红蜜|黄蜜|黑蜜|白蜜|^蜜$|honey/i.test(bean.process||'')
+}
 function methodOf(bean) {
   const p=bean.process||''
-  if (/蜜处理|蜜處理|红蜜|黄蜜|黑蜜|白蜜|^蜜$|honey/i.test(p)) {
+  if (isHoney(bean)) {
     const style=affirmative(bean.flavor).join(' ')
     const light=/花茶为主|茶汤|轻盈|清晰酸质|酸质清晰|偏水洗|tea.like/i.test(style)
     const full=/成熟果甜|果汁感|饱满|偏日晒|juicy|full.bodied/i.test(style)
@@ -159,4 +162,4 @@ function verify(decision,result,refs) {
     refs.some(ref=>ref.source===c.source && ref.excerpt.includes(c.quote)) && result.rationale.some(r=>r.includes(c.quote)))) return
   throw Error('本豆优先'+decision.primary+'。调整选型请引用可核对的同豆依据或明确指定骨架。')
 }
-module.exports = {selection,verify,requestedSkeleton,matchesSkeleton,equipmentRules,sensory,methodOf}
+module.exports = {selection,verify,requestedSkeleton,matchesSkeleton,equipmentRules,sensory,methodOf,isHoney,affirmative}

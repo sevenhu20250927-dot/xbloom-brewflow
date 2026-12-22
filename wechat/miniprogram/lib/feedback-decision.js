@@ -4,11 +4,13 @@ const {sensory} = require('./skeleton-selection')
 const {choices} = require('./cup-feedback')
 const skeletons = ['①','②','③','④','⑤','⑥','⑦']
 const defectOrder = ['sour','thin','bitter','astringent','muddy']
-const validSource = new Set(['measured','label','estimated','missing'])
+const validSource = new Set(['measured','estimated','missing'])
 const flow = (n) => Math.round(n * 100) / 100
 
 function agSource(bean) {
   if (bean.ag_color == null || bean.ag_color === '' || !Number.isFinite(Number(bean.ag_color))) return 'missing'
+  // Older inventories store label separately. Use one confirmed category for UI and planning.
+  if (bean.ag_source==='label') return 'measured'
   if (validSource.has(bean.ag_source)) return bean.ag_source
   return bean.ag_estimated === false ? 'measured' : 'estimated'
 }
@@ -93,7 +95,7 @@ function structure(bean,goal) {
   const age = (Number.isFinite(bean.roast_age_days) && bean.roast_age_days >= 90) || /陈豆方案|老豆方案/.test(goal)
   if (/冰冲|冰饮|冰咖啡|冰手冲|冰滤|iced/i.test(goal)) return {fixed:'⑥',aged:false}
   const darkRoast = /^(?:中(?:深)?烘(?:焙)?|深烘(?:焙)?|medium(?:[ -]dark)?|dark)(?: roast)?$/i.test(String(bean.roast_level || '').trim())
-  if ((['measured','label'].includes(agSource(bean)) && Number(bean.ag_color) < 75) || darkRoast) return {fixed:'⑦',aged:age}
+  if ((agSource(bean)==='measured' && Number(bean.ag_color) < 75) || darkRoast) return {fixed:'⑦',aged:age}
   if (sensory(bean).body) return {fixed:'⑤',aged:age}
   return {fixed:age ? '①' : null,aged:age}
 }
@@ -266,17 +268,18 @@ function feedbackDecision({cups = [],bean,mode,person_id,targetRatio,bypassMl = 
   const tune=(axis,delta,why,extra={})=>done('tune','tune_'+axis+'_'+(under?'more':'less'),{
     axis,delta,severity:severe?'pronounced':'minor',diagnosis:(tail?'尾段':'整体')+(under?'萃取偏少':'萃取偏多'),userMessage:why,...extra})
   if (tail) {
-    if (pours.length!==4 || current==='③') return review('保留原结构，单独评估后段'+(under?'升温':'降温')+'，暂不套用四段温度。')
+    const five=current==='③' && pours.length===5
+    if (!five && (pours.length!==4 || current==='③')) return review('保留原结构，单独评估后段'+(under?'升温':'降温')+'，暂不套用四段温度。')
     if (comparable && prior?.recipe?.skeleton===current && prior.feedback?.verdict!=='good' &&
-        previous?.pours?.length===4 && pours.slice(2).every((p,i)=>(p.temperature-previous.pours[i+2].temperature)*sign>0) &&
+        previous?.pours?.length===pours.length && pours.slice(-2).every((p,i)=>(p.temperature-previous.pours[i+pours.length-2].temperature)*sign>0) &&
         defectKey(prior.feedback)===key && f.improvement!=='better')
       return review('上次已同向调整尾温但问题仍在，请复核豆况和排水。')
-    if (under && short && drained && pours[2].pausing<59) {
-      return tune('tail_temperature',1,'前中段已成立，余韵偏短且排水顺畅。提高尾温，适度延长第三段驻留。',{
-        companion:{axis:'mid_pause',delta:1,stage:2}
+    if (under && short && drained && pours[pours.length-2].pausing<59) {
+      return tune('tail_temperature',1,'前中段已成立，余韵偏短且排水顺畅。提高尾温，适度延长倒数第二段驻留。',{
+        companion:{axis:'mid_pause',delta:1,stage:pours.length-2}
       })
     }
-    return tune('tail_temperature',sign,under?'余韵短，核对前中段甜感后提高尾温。':'尾段降温，保留前两段与其他参数，核对余韵是否更清晰。')
+    return tune('tail_temperature',sign,under?'余韵短，核对前中段甜感后提高尾温。':'尾段降温，仅调整最后两段温度，核对余韵是否更清晰。')
   }
   if (detail.bitter==='burnt') return tune('temperature',-1,'先查烘焙和器具。确认有热刺激时整体降温，复核焦苦。')
   const mild=/轻微|略微|一丁点|差一点|一格太大|研磨已验证/.test(note)

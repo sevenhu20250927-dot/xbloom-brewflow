@@ -254,7 +254,7 @@ test('制作台三次拟方、一次采用和两次品评经临时账本恢复�
   const selected=rows.find(r=>r.id===state.brews[0].selection_id)
   assert.equal(selected.value.version_id,versions[2].id)
   const failed=(await b.archiveDetail({table:'plan_versions',id:versions[1].id})).value
-  assert.deepEqual([failed.knowledge.release,failed.knowledge.revision],['v2.0.0',0])
+  assert.deepEqual([failed.knowledge.release,failed.knowledge.revision],['v2.0.1',0])
   assert.equal(failed.input.filter,'漂白滤纸')
   const snapshot=(await b.archiveDetail({table:'bean_versions',id:failed.input.bean_version_id})).value.snapshot
   assert.deepEqual(failed.input.bean,snapshot)
