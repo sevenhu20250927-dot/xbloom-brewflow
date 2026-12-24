@@ -81,12 +81,41 @@ test('首稿四段，要求五段后拒收四段，重拟五段，原文与审�
   assert.equal(new Set(versions.map(r=>r.id)).size,3)
   for (let i=0;i<versions.length;i+=2) assert.equal(versions[i].id,versions[i+1].id)
   assert.deepEqual(last.knowledge,{release:'v2.0.1',revision:0})
-  assert.match(last.draft.provenance,/v2\.0\.1 原版.*版本不匹配/)
+  assert.match(last.draft.provenance,/内置经验库 v2\.0\.1（云端为 v1\.9\.9 · 修订 8）/)
   assert.equal(last.input.preference.recipe_prompt,'保留花香')
   assert.equal(last.draft.payload.recipe.pours.length,5)
   assert.equal(JSON.parse(last.raw_reply).payload.recipe.grandWater,undefined)
   assert.equal(last.draft.payload.recipe.grandWater,240)
   assert.doesNotMatch(JSON.stringify(versions),/offline-key-placeholder|response-header|private-reasoning|Authorization/)
+})
+
+test('模拟花魁 11 旧四段，三次回复都猜了编号，审核中不补号且原始回复可追溯',async t=>{
+  const {page,state,bean,versions}=fixture(t)
+  Object.assign(bean,{name:'模拟花魁 11',process:'日晒'})
+  const payload=startingPayload(bean,15,225,90)
+  state.recipes.push({id:'legacy',bean_id:bean.id,mode:'xbloom',title:'日晒四段',payload})
+  state.brews.push({id:'previous',bean_id:bean.id,recipe_id:'legacy',person_id:1,mode:'xbloom',status:'completed'})
+  published.forPlanning.mock.mockImplementation(async()=>({release:'v1.10.0',revision:3,content:'模拟旧经验'}))
+  page.setData({useAI:true})
+  wx.request=opts=>{
+    const body=example(opts)
+    reply(opts,JSON.stringify({...body,skeleton:'①',title:'猜测骨架①'}))
+  }
+  for (let i=0;i<3;i++) {
+    if (i) page.backToPick()
+    await page.generate()
+    assert.equal(page.data.phase,'review',page.data.error)
+    const saved=versions.at(-1)
+    assert.equal(saved.status,'succeeded',saved.error)
+    assert.equal(JSON.parse(saved.raw_reply).skeleton,'①')
+    assert.equal(saved.draft.skeleton,undefined)
+    assert.doesNotMatch(saved.draft.title,/①/)
+    assert.deepEqual(saved.draft.payload,payload)
+    assert.match(saved.draft.provenance,/内置经验库 v2\.0\.1（云端为 v1\.10\.0 · 修订 3）/)
+    assert.deepEqual(saved.knowledge,{release:'v2.0.1',revision:0})
+  }
+  assert.equal(state.recipes[0].skeleton,undefined)
+  assert.equal(bean.remaining_grams,60)
 })
 
 test('同版云端修订的拟方依据与档案版本一致',async t=>{

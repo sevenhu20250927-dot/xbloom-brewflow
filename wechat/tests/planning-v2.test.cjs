@@ -354,6 +354,52 @@ test('编号只在明确换骨架时生效，段次、否定和疑问保留原�
   }
 })
 
+test('离线缓存跨版本时只展示实际内置版，不把旧缓存当成当前云端版',()=>{
+  const old={release:'v1.10.0',revision:3,content:'旧缓存专有内容',offline:true}
+  for (const engine of [client,cloud]) {
+    const x=draft(engine,options(),old)
+    assert.doesNotMatch(x.content,/旧缓存专有内容/)
+    assert.match(x.check().provenance,/内置经验库 v2\.0\.1（未连接云端）/)
+    assert.doesNotMatch(x.check().provenance,/v1\.10\.0/)
+  }
+})
+
+test('沿用同杯的编号由程序提供，漏填、等价写法和未知编号都不阻塞，实际改段仍拒绝',()=>{
+  const legacy={...recipe}; delete legacy.skeleton
+  const five=client.startingPayload(bean,15,225,90,'③')
+  for (const engine of [client,cloud]) {
+    for (const change of [
+      {feedback:[]},
+      {feedback:[{...clean,concentration:'strong'}]},
+      {feedback:[{...clean,verdict:'ok',defects:['sour'],defect_detail:{sour:'sharp'}}]},
+      {brews:[{...brew,observations:{curve_snapshot:{flags:['abnormal']}}}]},
+      {revision:{current_payload:machine,note:'保持'}}
+    ]) {
+      const x=draft(engine,options({...change,recipes:[legacy]}))
+      assert.match(x.content,/省略 skeleton 字段/)
+      assert.doesNotMatch(x.content,/title 和 skeleton 为字符串/)
+      for (const skeleton of [undefined,null,'','①','③']) {
+        const result=x.check({...x.obj,skeleton})
+        assert.equal(result.skeleton,undefined)
+        assert.deepEqual(result.payload,x.check().payload)
+      }
+      const changed=structuredClone(x.obj)
+      changed.payload.recipe.pours=structuredClone(five.recipe.pours)
+      changed.payload.recipe.pours[0].volume+=x.context.payload.recipe.grandWater-five.recipe.grandWater
+      assert.throws(()=>x.check({...changed,skeleton:'③'}),/段数|参数|调整/)
+    }
+    const known=draft(engine,options())
+    for (const skeleton of [undefined,null,'','①',1,'1','骨架 1'])
+      assert.equal(known.check({...known.obj,skeleton}).skeleton,'①')
+    assert.throws(()=>known.check({...known.obj,skeleton:'⑦'}),/骨架/)
+    const explicit=draft(engine,options({recipes:[legacy],goal:'用五段'}))
+    assert.equal(explicit.check().skeleton,'③')
+    assert.equal(explicit.check().payload.recipe.pours.length,5)
+    assert.throws(()=>explicit.check({...explicit.obj,payload:machine}),/骨架③.*4段/)
+    assert.throws(()=>explicit.check({...explicit.obj,skeleton:'④'}),/骨架③/)
+  }
+})
+
 test('旧四段配方沿用时保留骨架未知；重发酵首杯新选⑤时生成长闷蒸程序',async()=>{
   const legacy={...recipe}; delete legacy.skeleton
   const data=options({bean:{...bean,process:'厌氧发酵',flavor:'浓烈酒糟味盖过主体'},recipes:[legacy],feedback:[]})

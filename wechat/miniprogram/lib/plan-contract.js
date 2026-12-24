@@ -321,6 +321,7 @@ function prepare(input,edition=baseline) {
   const {catalog,numbered}=material(sources)
   const requiredNumbers=required.map(key=>catalog.findIndex(x=>x?.source===key))
   const strict=enforceCup || route.action==='retry'
+  const inheritSkeleton=(strict && route.action!=='switch') || (!!revision && !structureRequest)
   const water=payload.recipe.grandWater
   const segments={...SKELETON_SEGMENTS}
   if (identity!=='②') delete segments['②']
@@ -345,9 +346,9 @@ function prepare(input,edition=baseline) {
     if (mode==='xbloom') constraints.grind_limits=Object.fromEntries(
       ids.map(id=>[id,grindWindow(id,samples[id].recipe.grinderSize)]))
   }
-  const instruction=revision?(structureRequest?'按要求重拟指定段数。':'保留草稿骨架和段数，只改指定参数。未记编号则省略 skeleton。'):
+  const instruction=revision?(structureRequest?'按要求重拟指定段数。':'保留草稿骨架和段数，只改指定参数。'):
     route.action==='tune'?'以 baseline_payload 为基准，优先改 axis 指定变量。若有实际器材、幅度或历史反证，可只改 alternatives 中一个备选变量，另填 adjustment_basis 字符串说明具体依据。delta 只表示方向，幅度依据同豆记录及豆况决定。tail_temperature 只改末两段水温。grind 对应 grinderSize，pause 对应段间 pausing，temperature 对应整体水温。':
-    strict && route.action!=='switch'?(route.companion?'水量已经计算。只按 companion 小幅改动最后一至两段温度。':'原样返回 baseline_payload 的程序，保留编号，未记编号则省略。'):
+    strict && route.action!=='switch'?(route.companion?'水量已经计算。只按 companion 小幅改动最后一至两段温度。':'原样返回 baseline_payload 的程序。'):
     '按豆批与证据拟定各段参数。遵守已选骨架。说明依据、风险和调整条件。'
   const selectionRule=decision?.open?'①③均可，结合独立证据说明理由，不以估值决定。':
     decision?'采用备选须在理由逐字引用对应 candidates 的 quote 并引用来源。':''
@@ -369,12 +370,15 @@ function prepare(input,edition=baseline) {
     instruction+(route.action==='tune' && route.companion?
       ' 本轮还需按 companion 同向配合调整。mid_pause 对应中段注水完成后的驻留，可参考实际排水选小幅变化，stage 如有提供，从零开始计段。':'')+selectionRule+' 本杯过粉水 '+water+' ml，旁通 '+(payload.bypassMl||0)+
     ' ml，段水量合计须一致。仅填正整数 bypassMl 或省略，程序计算 grandWater 及旁通水温。'+
-    '\n字段类型：bean_id、mode、goal 与 request 一致，title 和 skeleton 为字符串，rationale、risks 为非空短句数组，citations 为整数数组。'+
+    '\n字段类型：bean_id、mode、goal 与 request 一致，title 为字符串，rationale、risks 为非空短句数组，citations 为整数数组。'+
+    (inheritSkeleton ? '省略 skeleton 字段，由程序沿用原配方编号。原配方未记编号时，标题和说明也不要推测编号。' :
+      'skeleton 填选定的圈号字符串，取值见 constraints.segments。')+
     'payload 含 cupType 固定 xdripper、doseGrams 整数、可选 bypassMl、recipe 对象。recipe 含 grinderSize、rpm 整数及 pours 数组。每段 volume、temperature、pattern、pausing 为整数，flowRate 为数值，vibBefore、vibAfter 为布尔值。'
-  const knowledgeVersion='经验库 '+label(active)+(active.offline?'（未连接云端）':'')+
-    (active!==edition?'（已发布版本不匹配，采用内置新版）':'')
+  let knowledgeVersion=active===edition ? '经验库 '+label(active) : '内置经验库 '+active.release
+  if (active.offline) knowledgeVersion+='（未连接云端）'
+  else if (active!==edition && edition.release) knowledgeVersion+='（云端为 '+label(edition)+'）'
   return {messages:[{role:'user',content}],context:{request,catalog,required,knowledgeVersion,decision,
-    route,identity,payload,tuneBase,samples,strict,rebuildSkeleton:plan.rebuildSkeleton,revision:revision?.current_payload?revision:null}}
+    route,identity,inheritSkeleton,payload,tuneBase,samples,strict,rebuildSkeleton:plan.rebuildSkeleton,revision:revision?.current_payload?revision:null}}
 }
 
 function prepareMenu(input) {
@@ -474,6 +478,23 @@ function validate(raw, ctx) {
   }
   frames(payload)
   check(r.payload.doseGrams === q.dose_grams,'粉量与本杯要求不符')
+  // 沿用时只处理编号。下方仍逐项核对原程序、允许的调整和实际段数。
+  if (ctx.inheritSkeleton) {
+    const reported=r.skeleton
+    if (!ctx.identity) {
+      delete r.skeleton
+      if (reported!=null && reported!=='') {
+        r.title='沿用原配方 · '+payload.recipe.pours.length+'段注水'
+        r.risks.unshift('原配方未记录骨架编号，已忽略模型推测的编号。')
+      }
+    } else {
+      const id=typeof reported==='string' ? reported.trim().replace(/^骨架\s*/,'') : reported
+      const index=skeletons.indexOf(ctx.identity)+1
+      check(id==null || id==='' || id===ctx.identity || id===index || id===String(index),
+        '本次沿用骨架'+ctx.identity+'，模型返回了不同编号。要换骨架，请明确指定目标骨架。')
+      r.skeleton=ctx.identity
+    }
+  }
   if (q.target_skeleton) check(matchesSkeleton(q.target_skeleton,r.skeleton,payload),
     '本杯要求骨架'+q.target_skeleton+'，实际返回'+(r.skeleton || '未标注骨架')+'、'+payload.recipe.pours.length+'段注水，请重新拟方。')
   const refs = evidence(r.citations,ctx.catalog)
@@ -493,7 +514,6 @@ function validate(raw, ctx) {
     }
     else if (ctx.route.companion) check(followsDirection(payload,ctx.tuneBase,ctx.route),'过粉比已调整，只允许小幅降低尾温。')
     else if (ctx.route.action!=='switch') check(sameProgram(r.payload,ctx.payload),'反馈方案要求保留指定参数，模型改变了本轮允许范围以外的参数。')
-    check((r.skeleton||null)===ctx.identity,'模型更改了反馈判定的骨架，或猜测了旧配方未记录的编号。')
   }
   if (ctx.route.skeleton && !ctx.revision) check(r.skeleton===ctx.route.skeleton,'配方与杯级反馈指定的骨架不符。')
   if (ctx.identity || r.skeleton!==undefined) check(skeletons.includes(r.skeleton),'配方必须给出有效的骨架编号。')
