@@ -1,7 +1,7 @@
 const {selection,verify,requestedSkeleton,matchesSkeleton,equipmentRules} = require('./skeleton-selection')
 const {frames} = require('./protocol')
 const {feedbackDecision,agSource} = require('./feedback-decision')
-const {startingPayload,resize,executableWater,adjustOne,sameProgram,followsDirection} = require('./plan-payload')
+const {startingPayload,resize,executableWater,adjustOne,sameProgram,followsDirection,tailTemperatureRanges} = require('./plan-payload')
 const {baseline,label,activeEdition} = require('./knowledge-edition')
 const {SKELETON_SEGMENTS} = require('./selection-data')
 const {bypassSetting,bypassVolume} = require('./bypass-preference')
@@ -53,7 +53,7 @@ function pick(row,keys) {
   return Object.fromEntries(keys.filter(k=>row[k]!==undefined).map(k=>[k,row[k]]))
 }
 const reviewFields=['id','bean_id','brew_id','person_id','concentration','verdict','defects','defect_detail','note',
-  'positive','direction','improvement','drainage','cooling','revision','created_at','updated_at','curve_snapshot','score','text','next_idea']
+  'positive','improvement','drainage','cooling','finish_goal','revision','created_at','updated_at','curve_snapshot','score','text','next_idea']
 function planningHistory(beanId,personId,history,externalGrind) {
   const externalMode=externalGrind?.axle?'c40':'external'
   const matched=new Set((history.recipes||[]).filter(r=>{
@@ -327,6 +327,8 @@ function prepare(input,edition=baseline) {
   if (identity!=='②') delete segments['②']
   const constraints={water,bypass:payload.bypassMl||0,skeleton:decision?.open?null:identity,segments,
     ...(strict && route.action!=='switch'?{baseline_payload:route.action==='tune' || route.companion?tuneBase:payload}:{})}
+  const tailRanges=route.action==='tune' ? tailTemperatureRanges(tuneBase,route) : null
+  if (tailRanges) constraints.tail_temperature_ranges=tailRanges
   // Only new programmes need examples. A confirmed cup or an edit has its own baseline.
   const samples={}
   if (plan.rebuildSkeleton || (!revision && (!strict || route.action==='switch'))) {
@@ -347,7 +349,8 @@ function prepare(input,edition=baseline) {
       ids.map(id=>[id,grindWindow(id,samples[id].recipe.grinderSize)]))
   }
   const instruction=revision?(structureRequest?'按要求重拟指定段数。':'保留草稿骨架和段数，只改指定参数。'):
-    route.action==='tune'?'以 baseline_payload 为基准，优先改 axis 指定变量。若有实际器材、幅度或历史反证，可只改 alternatives 中一个备选变量，另填 adjustment_basis 字符串说明具体依据。delta 只表示方向，幅度依据同豆记录及豆况决定。tail_temperature 只改末两段水温。grind 对应 grinderSize，pause 对应段间 pausing，temperature 对应整体水温。':
+    tailRanges?'以前中段已好、余韵发杂为依据，沿用原骨架与基准配方。参照 tail_temperature_ranges 中每段的原温、推荐温度和允许区间，让尾段降温足以用于对照实冲。优先用 recommended_c。如果同豆实冲支持更轻或更明显的降温，可在各自的 min_c 至 max_c 内选整数温度，并说明依据。只改末两段水温，理由中准确写出各段从多少度降到多少度。':
+    route.action==='tune'?'以 baseline_payload 为基准，优先改 axis 指定变量。若有实际器材、幅度或历史反证，可只改 alternatives 中一个备选变量，另填 adjustment_basis 字符串说明具体依据。delta 只表示方向，幅度依据同豆记录及豆况决定。tail_temperature 只改末两段水温。early_temperature 只把未达 95℃ 的前两段各升 1℃。grind 对应 grinderSize，pause 对应段间 pausing，temperature 对应整体水温。':
     strict && route.action!=='switch'?(route.companion?'水量已经计算。只按 companion 小幅改动最后一至两段温度。':'原样返回 baseline_payload 的程序。'):
     '按豆批与证据拟定各段参数。遵守已选骨架。说明依据、风险和调整条件。'
   const selectionRule=decision?.open?'①③均可，结合独立证据说明理由，不以估值决定。':
@@ -505,9 +508,12 @@ function validate(raw, ctx) {
     if (ctx.route.action==='tune') {
       const selected=ctx.route
       if (!followsDirection(payload,ctx.tuneBase,selected)) {
+        const tailRanges=tailTemperatureRanges(ctx.tuneBase,selected)
         const alternate=selected.alternatives?.find(a=>followsDirection(payload,ctx.tuneBase,a))
         check(alternate && typeof r.adjustment_basis==='string' && r.adjustment_basis.trim(),
-          '只允许按反馈方向调整本轮指定变量。改用备选时请给出同杯依据。')
+          tailRanges ? '只允许按反馈方向调整末两段水温，'+
+            tailRanges.map(r=>'第 '+r.stage+' 段 '+r.min_c+'–'+r.max_c+'℃').join('，')+'，其余参数须保持原样。' :
+            '只允许按反馈方向调整本轮指定变量。改用备选时请给出同杯依据。')
         reason='tune_'+alternate.axis+'_'+(selected.diagnosis.endsWith('偏少')?'more':'less')
         r.rationale.push(r.adjustment_basis.trim().slice(0,500))
       }
@@ -552,7 +558,8 @@ function validate(raw, ctx) {
   }
   const missing = ctx.required.filter(key => !used.has(key))
   if (missing.length) throw Error('配方缺少引用：'+missing.map(key => ctx.catalog.find(row => row && row.source === key).title).join('、'))
-  return {...(skeletons.includes(r.skeleton)?{skeleton:r.skeleton}:{}),reason_code:reason,title:ctx.route.action==='tune' && ctx.route.axis==='tail_temperature' && ctx.route.delta<0 ? (r.skeleton||'')+ (payload.recipe.pours.length===5?'五段':'四段')+' · 尾段降温' : r.title, goal:q.goal,mode:q.mode,payload:r.payload,rationale:r.rationale,
+  const ruleId = ctx.route.rule_id
+  return {...(skeletons.includes(r.skeleton)?{skeleton:r.skeleton}:{}),...(ruleId?{rule_id:ruleId}:{}),reason_code:reason,title:ctx.route.action==='tune' && ctx.route.axis==='tail_temperature' && ctx.route.delta<0 ? (r.skeleton||'')+ (payload.recipe.pours.length===5?'五段':'四段')+' · 尾段降温' : r.title, goal:q.goal,mode:q.mode,payload:r.payload,rationale:r.rationale,
     risks:reason===ctx.route.reason_code && ctx.route.userMessage && ![...r.rationale,...r.risks].includes(ctx.route.userMessage) ? [...r.risks,ctx.route.userMessage] : r.risks,evidence:refs,provenance:'DeepSeek · '+ctx.knowledgeVersion+' · 已核对引用和机器参数'}
 }
 module.exports = {prepare,validate,roastAgeDays,startingPayload,planningHistory,buildPlan,personalPreference,reviewFields}

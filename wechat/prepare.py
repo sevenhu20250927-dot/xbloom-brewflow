@@ -9,11 +9,13 @@ client = HERE / "miniprogram/lib"
 release_dir = HERE / "knowledge/v2.0.1"
 text = (release_dir / "rulebook.md").read_text(encoding="utf-8").strip()
 words = json.loads((release_dir / "evidence.json").read_text(encoding="utf-8"))
+feedback_rules = json.loads((HERE / "knowledge/rules/feedback.json").read_text(encoding="utf-8"))
 (client / "selection-data.js").write_text("module.exports = " + json.dumps(words, ensure_ascii=False, indent=2) + "\n", encoding='utf-8')
 (client / "brew-knowledge.js").write_text("module.exports = " + json.dumps(text, ensure_ascii=False) + "\n", encoding='utf-8')
+(client / "feedback-rules.js").write_text("module.exports = " + json.dumps(feedback_rules, ensure_ascii=False, indent=2) + "\n", encoding='utf-8')
 out = HERE / "cloudfunctions/plan/generated"
 out.mkdir(parents=True, exist_ok=True)
-for name in ("grinders.js", "protocol.js", "skeleton-selection.js", "selection-data.js", "plan-contract.js", "plan-payload.js", "bypass-preference.js", "cup-feedback.js", "feedback-decision.js", "brew-knowledge.js", "knowledge-edition.js"):
+for name in ("grinders.js", "protocol.js", "skeleton-selection.js", "selection-data.js", "plan-contract.js", "plan-payload.js", "bypass-preference.js", "cup-feedback.js", "feedback-decision.js", "feedback-rules.js", "brew-knowledge.js", "knowledge-edition.js"):
     shutil.copyfile(client / name, out / name)
 coffee = HERE / "cloudfunctions/coffee"
 shutil.copyfile(client / "cup-feedback.js", coffee / "cup-feedback.js")

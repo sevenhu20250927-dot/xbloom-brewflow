@@ -25,6 +25,15 @@
 .fold-mark {color:var(--accent)}
 .fold-body {padding:10rpx 0 24rpx}
 .taste-label {margin:18rpx 0 8rpx;color:var(--ink);font-weight:550;font-size:27rpx}
+.taste-guide-heading {display:flex;align-items:center;justify-content:space-between;gap:12rpx;margin-top:8rpx}
+.taste-guide-heading .taste-label {margin:0;min-width:0}
+.records .taste-guide-heading .taste-guide-link {display:inline-flex;flex:none;align-items:center;justify-content:center;gap:7rpx;min-height:76rpx;margin:0;padding:0 8rpx;background:transparent;border-radius:10rpx;color:var(--muted);font-size:23rpx;white-space:nowrap}
+.records .taste-guide-heading .taste-guide-link.expanded {color:var(--accent)}
+.taste-guide-icon {display:inline-flex;align-items:center;justify-content:center;width:24rpx;height:24rpx;box-sizing:border-box;border:1rpx solid currentColor;border-radius:50%;font-size:18rpx;line-height:1;font-weight:600}
+.taste-guide-note {margin:12rpx 0 4rpx 6rpx;padding:2rpx 8rpx 2rpx 14rpx;border-left:2rpx solid var(--rule);color:var(--muted);font-size:25rpx;line-height:1.6}
+.taste-guide-row {display:flex;align-items:flex-start;gap:12rpx}
+.taste-guide-row + .taste-guide-row {margin-top:8rpx}
+.taste-guide-term {flex:none;font-weight:550}
 .taste-choices,.taste-saved {display:flex;align-items:center;flex-wrap:wrap;gap:8rpx}
 .records .taste-choices .taste-choice {margin:0;padding:8rpx 18rpx;background:var(--paper);color:var(--ink);font-size:25rpx}
 .records .taste-choices .chosen {background:var(--accent);color:var(--paper)}

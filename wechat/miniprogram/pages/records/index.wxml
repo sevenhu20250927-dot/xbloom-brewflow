@@ -1,3 +1,9 @@
+<template name="tasteGuideLink">
+  <button class="taste-guide-link {{expanded ? 'expanded' : ''}}" data-value="{{guideKey}}" bindtap="toggleTasteGuide" aria-expanded="{{expanded}}" aria-label="{{guideLabel + '品饮提示'}}">
+    <text class="taste-guide-icon" aria-hidden="true">i</text>
+    <text>品饮提示</text>
+  </button>
+</template>
 <view class="records">
   <view class="gallery-heading {{detail ? 'tint' : ''}} {{detail.group}}">
     <view class="gallery-copy">
@@ -33,38 +39,41 @@
       <picker wx:if="{{isOperator}}" range="{{people}}" value="{{personIndex}}" range-key="name" bindchange="choosePerson" disabled="{{!!busy}}"><view class="taste-person">{{people[personIndex].name}} 的记录 ›</view></picker>
       <view wx:else class="taste-person">{{people[personIndex].name}} 的记录</view>
       <block wx:if="{{tasteOpen}}">
-        <view class="taste-label">浓度</view>
-        <view class="taste-choices"><button wx:for="{{tasteOptions.concentration}}" wx:key="value" class="taste-choice {{tasteForm.concentration === item.value ? 'chosen' : ''}}" data-field="concentration" data-value="{{item.value}}" bindtap="chooseTaste" aria-pressed="{{tasteForm.concentration === item.value}}">{{item.label}}</button></view>
         <view class="taste-label">整体喝起来怎么样？</view>
         <view class="taste-choices"><button wx:for="{{tasteOptions.verdict}}" wx:key="value" class="taste-choice {{tasteForm.verdict === item.value ? 'chosen' : ''}}" data-field="verdict" data-value="{{item.value}}" bindtap="chooseTaste" aria-pressed="{{tasteForm.verdict === item.value}}">{{item.label}}</button></view>
+        <view class="taste-guide-heading">
+          <view class="taste-label">这杯浓淡怎么样？</view>
+          <template is="tasteGuideLink" data="{{guideKey: 'concentration', guideLabel: '浓淡', expanded: tasteGuide === 'concentration'}}"/>
+        </view>
+        <view class="taste-choices"><button wx:for="{{tasteOptions.concentration}}" wx:key="value" class="taste-choice {{tasteForm.concentration === item.value ? 'chosen' : ''}}" data-field="concentration" data-value="{{item.value}}" bindtap="chooseTaste" aria-pressed="{{tasteForm.concentration === item.value}}">{{item.label}}</button></view>
+        <view wx:if="{{tasteGuide === 'concentration'}}" class="taste-guide-note">
+          <view class="taste-guide-row"><text class="taste-guide-term">偏浓</text><text>味道本身挺舒服，但一入口风味就集中涌上来，几种味道挤在一起，喝起来少了一点舒展感。</text></view>
+          <view class="taste-guide-row"><text class="taste-guide-term">偏淡</text><text>喝得出这杯的香气和味道，但整体比较轻，风味若隐若现，想让它再鲜明一点。</text></view>
+        </view>
         <block wx:if="{{tasteForm.verdict === 'good'}}">
-          <view class="sub">有明显毛病可以选「还行」。</view>
           <view class="taste-label">最喜欢哪一点？（选填）</view>
           <view class="taste-choices"><button wx:for="{{tasteOptions.positive}}" wx:key="value" class="taste-choice {{tasteForm.positive === item.value ? 'chosen' : ''}}" data-field="positive" data-value="{{item.value}}" bindtap="chooseTaste" aria-pressed="{{tasteForm.positive === item.value}}">{{item.label}}</button></view>
         </block>
         <block wx:elif="{{tasteForm.verdict}}">
-          <view class="taste-label">哪些地方不合口味？（可多选）</view>
+          <view class="taste-label">下一杯想改善哪些地方？（可多选）</view>
           <view class="taste-choices"><button wx:for="{{defectRows}}" wx:key="value" class="taste-choice {{item.selected ? 'chosen' : ''}}" data-field="defects" data-value="{{item.value}}" bindtap="chooseTaste" aria-pressed="{{item.selected}}">{{item.label}}</button></view>
+          <view wx:if="{{astringencyNote}}" class="taste-guide-note">{{astringencyNote}}</view>
           <block wx:for="{{defectRows}}" wx:key="value" wx:for-item="defect">
-            <block wx:if="{{defect.selected}}">
-              <view class="taste-label">这杯的「{{defect.label}}」更像哪一种？</view>
-              <view class="taste-choices"><button wx:for="{{defect.options}}" wx:key="value" class="taste-choice {{defect.detail === item.value ? 'chosen' : ''}}" data-field="detail" data-defect="{{defect.value}}" data-value="{{item.value}}" bindtap="chooseTaste" aria-pressed="{{defect.detail === item.value}}">{{item.label}}</button></view>
+            <block wx:if="{{defect.selected && defect.value !== 'astringent'}}">
+              <view class="taste-guide-heading">
+                <view class="taste-label">{{defect.options.length ? defect.label + ' · ' + defect.question : defect.label}}</view>
+                <template is="tasteGuideLink" data="{{guideKey: defect.value, guideLabel: defect.label, expanded: tasteGuide === defect.value}}"/>
+              </view>
+              <view wx:if="{{defect.options.length}}" class="taste-choices"><button wx:for="{{defect.options}}" wx:key="value" class="taste-choice {{item.selected ? 'chosen' : ''}}" data-field="detail" data-defect="{{defect.value}}" data-value="{{item.value}}" bindtap="chooseTaste" aria-pressed="{{item.selected}}">{{item.label}}</button></view>
+              <view wx:if="{{tasteGuide === defect.value}}" class="taste-guide-note">{{defect.guide}}</view>
             </block>
-          </block>
-          <block wx:if="{{tasteForm.verdict === 'ok'}}">
-            <view class="taste-label">下一杯想怎么试？（选填）</view>
-            <view class="taste-choices"><button wx:for="{{tasteOptions.direction}}" wx:key="value" class="taste-choice {{tasteForm.direction === item.value ? 'chosen' : ''}}" data-field="direction" data-value="{{item.value}}" bindtap="chooseTaste" aria-pressed="{{tasteForm.direction === item.value}}">{{item.label}}</button></view>
           </block>
           <block wx:if="{{comparable}}">
             <view class="taste-label">和 {{priorWhen}} 那杯相比，相同的毛病有改善吗？（选填）</view>
             <view class="taste-choices"><button wx:for="{{tasteOptions.improvement}}" wx:key="value" class="taste-choice {{tasteForm.improvement === item.value ? 'chosen' : ''}}" data-field="improvement" data-value="{{item.value}}" bindtap="chooseTaste" aria-pressed="{{tasteForm.improvement === item.value}}">{{item.label}}</button></view>
           </block>
         </block>
-        <view class="taste-label">排水情况（选填）</view>
-        <view class="taste-choices"><button wx:for="{{tasteOptions.drainage}}" wx:key="value" class="taste-choice {{tasteForm.drainage === item.value ? 'chosen' : ''}}" data-field="drainage" data-value="{{item.value}}" bindtap="chooseTaste" aria-pressed="{{tasteForm.drainage === item.value}}">{{item.label}}</button></view>
-        <view class="taste-label">放凉后（选填）</view>
-        <view class="taste-choices"><button wx:for="{{tasteOptions.cooling}}" wx:key="value" class="taste-choice {{tasteForm.cooling === item.value ? 'chosen' : ''}}" data-field="cooling" data-value="{{item.value}}" bindtap="chooseTaste" aria-pressed="{{tasteForm.cooling === item.value}}">{{item.label}}</button></view>
-        <textarea class="field" value="{{tasteForm.note}}" maxlength="2000" bindinput="editNote" placeholder="备注 · 还喝到了什么？" disabled="{{!!busy}}"/>
+        <textarea class="field" value="{{tasteForm.note}}" maxlength="2000" bindinput="editNote" placeholder="{{tasteForm.concentration === 'just' ? '备注（选填） · 例如口感偏厚' : '备注（选填）'}}" disabled="{{!!busy}}"/>
         <button wx:if="{{conflict}}" bindtap="reloadTaste" disabled="{{!!busy}}">重新读取最新反馈</button>
         <button wx:else class="main" disabled="{{!!busy || archived}}" loading="{{busy === '保存反馈'}}" bindtap="saveFeedback">保存品饮</button>
         <button class="quiet" disabled="{{!!busy}}" bindtap="closeTaste">取消编辑</button>

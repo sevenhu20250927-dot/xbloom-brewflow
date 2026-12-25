@@ -7,13 +7,13 @@ const fields = {
   order_requests:'id order_id bean_id mode',
   recipes:'id bean_id mode title payload skeleton reason_code c40 grinder rationale risks evidence goal source provenance parent_id created_at',
   brews:'id bean_id recipe_id order_id person_id mode status retry_of actual_clicks actual_setting selection_id observations consumption_g created_at finished_at',
-  feedback:'id bean_id brew_id person_id score scale score_scale text next_idea concentration verdict defects defect_detail note positive direction improvement drainage cooling revision created_at updated_at',
+  feedback:'id bean_id brew_id person_id score scale score_scale text next_idea concentration verdict defects defect_detail note positive direction improvement drainage cooling finish_goal revision created_at updated_at',
   experiences:'id bean_id brew_id text created_at updated_at revision',
   preferences:'id person_id name preference_text recipe_prompt target_ratio bypass_ml bypass_percent archived created_at updated_at',
   equipment:'id model name axle recipe_prompt archived',
   bean_versions:'id bean_id source snapshot created_at',
   feedback_versions:'id feedback_id brew_id person_id revision snapshot created_at',
-  plan_versions:'id order_id order_revision bean_id person_id parent_version_id origin status created_at input knowledge model raw_reply finish_reason draft error failure_stage recipe_id change source_brew_id target_skeleton',
+  plan_versions:'id order_id order_revision bean_id person_id parent_version_id origin status created_at input knowledge model raw_reply finish_reason draft error failure_stage recipe_id change source_brew_id target_skeleton rule_id',
   plan_selections:'id version_id recipe_id order_id order_revision bean_id created_at'
 }
 fields.grinders = fields.drippers = fields.equipment

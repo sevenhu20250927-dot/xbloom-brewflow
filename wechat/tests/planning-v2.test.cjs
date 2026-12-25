@@ -30,6 +30,76 @@ function draft(contract,input,edition=baseline) {
   return {context,obj,content,check:raw=>contract.validate(JSON.stringify(raw||obj),context)}
 }
 const zp6 = {model:'zp6',setting:'5.2'}
+test('尾杂拟方先向模型提供推荐尾温和区间，接受区间内方案',()=>{
+  const payload=structuredClone(machine)
+  payload.recipe.pours.forEach((part,index)=>{part.temperature=[93,92,92,88][index]})
+  const input=options({recipes:[{...recipe,payload}],feedback:[{
+    ...clean,verdict:'ok',defects:['muddy'],defect_detail:{muddy:'stale'}
+  }]})
+  for (const engine of [client,cloud]) {
+    const planned=draft(engine,input)
+    const {constraints}=JSON.parse(planned.content.split('\n资料 JSON：')[1].split('\n输出约束：')[0])
+    assert.deepEqual(constraints.tail_temperature_ranges,[
+      {stage:3,original_c:92,recommended_c:88,min_c:87,max_c:89},
+      {stage:4,original_c:88,recommended_c:85,min_c:84,max_c:86}
+    ])
+    const temperatures=result=>result.payload.recipe.pours.map(p=>p.temperature)
+    const tooSmall=structuredClone(planned.obj)
+    tooSmall.payload.recipe.pours[2].temperature=91
+    tooSmall.payload.recipe.pours[3].temperature=87
+    assert.throws(()=>planned.check(tooSmall),/87–89℃.*84–86℃/)
+    const milder=structuredClone(planned.obj)
+    milder.payload.recipe.pours[2].temperature=89
+    milder.payload.recipe.pours[3].temperature=86
+    assert.deepEqual(temperatures(planned.check(milder)),[93,92,89,86])
+    const tooLow=structuredClone(planned.obj)
+    tooLow.payload.recipe.pours[2].temperature=86
+    assert.throws(()=>planned.check(tooLow),/87–89℃/)
+    assert.deepEqual(temperatures(planned.check()),[93,92,88,85])
+    assert.deepEqual(temperatures(planned.context),[93,92,88,85])
+  }
+})
+test('灰度回归：同豆首杯后连续三次反馈，实际采用的配方传给下一次拟方',()=>{
+  for (const engine of [client,cloud]) {
+    const history={recipes:[],brews:[],feedback:[]}
+    let next=draft(engine,options(history)).check()
+    const record=(i,defect,detail,extra={})=>{
+      const id='gray-cup-'+i
+      const recipeId='gray-recipe-'+i
+      history.recipes.unshift({...recipe,id:recipeId,payload:next.payload,skeleton:next.skeleton})
+      history.brews.unshift({...brew,id,recipe_id:recipeId,created_at:i,observations:{machine_completion:'program_ended'}})
+      history.feedback.unshift({...clean,id:id+'-p1',brew_id:id,verdict:'ok',defects:[defect],
+        defect_detail:{[defect]:detail},drainage:'clear',...extra})
+      const plan=draft(engine,options(history))
+      next=plan.check()
+      if (detail==='stale') {
+        const ruleId='feedback.tail_muddy.lower_temperature'
+        assert.equal(next.rule_id,ruleId)
+        assert.ok(plan.content.includes(ruleId))
+        const changedGrind=structuredClone(plan.obj)
+        changedGrind.payload.recipe.grinderSize++
+        assert.throws(()=>plan.check(changedGrind),/只允许按反馈方向/)
+        const unchangedTail=structuredClone(plan.obj)
+        unchangedTail.payload.recipe.pours.at(-1).temperature=plan.context.tuneBase.recipe.pours.at(-1).temperature
+        assert.throws(()=>plan.check(unchangedTail),/只允许按反馈方向/)
+      }
+      return plan.context.route
+    }
+    const first=structuredClone(next.payload.recipe)
+    assert.equal(record(1,'sour','sharp_nosweet').axis,'grind')
+    assert.equal(next.payload.recipe.grinderSize,first.grinderSize-1)
+    assert.deepEqual(next.payload.recipe.pours,first.pours)
+    const afterGrind=structuredClone(next.payload.recipe)
+    assert.equal(record(2,'sour','sharp',{cooling:'sweeter'}).axis,'early_temperature')
+    assert.deepEqual(next.payload.recipe.pours.map(p=>p.temperature),
+      afterGrind.pours.map((p,i)=>p.temperature+(i<2?1:0)))
+    const afterWarm=structuredClone(next.payload.recipe)
+    assert.equal(record(3,'muddy','stale').axis,'tail_temperature')
+    assert.deepEqual(next.payload.recipe.pours.slice(0,-2),afterWarm.pours.slice(0,-2))
+    assert.ok(next.payload.recipe.pours.slice(-2).every((p,i)=>p.temperature<afterWarm.pours.slice(-2)[i].temperature))
+    assert.equal(next.payload.recipe.grinderSize,afterWarm.grinderSize)
+  }
+})
 const millRule = {name:'ZP6',note:'水洗用五段'}
 const own = options({mode:'grind_own',grinder:zp6,equipment_notes:{grinder:millRule}})
 test('ZP6 水洗用五段，手机与共享拟方按命中规则生成和校验实际注水',()=>{

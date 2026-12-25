@@ -10,7 +10,12 @@ module.exports=function reply(content) {
     if (f.axis==='grind') r.grinderSize+=f.delta
     if (f.axis==='pause') r.pours[1].pausing+=f.delta
     if (f.axis==='temperature') r.pours.forEach(p=>p.temperature+=f.delta)
-    if (f.axis==='tail_temperature') r.pours.slice(-2).forEach(p=>p.temperature+=f.delta>0?1:-4)
+    if (f.axis==='early_temperature') {
+      r.pours.slice(0,2).filter(p=>p.temperature>=40 && p.temperature<95).forEach(p=>p.temperature++)
+    }
+    if (f.axis==='tail_temperature') r.pours.slice(-2).forEach((p,i)=>{
+      p.temperature=c.tail_temperature_ranges?.[i]?.recommended_c ?? p.temperature+(f.delta>0?1:-4)
+    })
   }
   if (f.companion) adjustOne(payload,f.companion,q.mode)
   if (q.grinder || q.c40) {delete r.grinderSize;delete r.rpm}

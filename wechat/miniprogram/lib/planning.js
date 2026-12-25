@@ -18,6 +18,7 @@ async function personalResult(input,trace) {
     trace.failure_stage = 'request'
     if (context.request.target_skeleton) trace.target_skeleton = context.request.target_skeleton
     if (context.route.source_brew_id) trace.source_brew_id = context.route.source_brew_id
+    if (context.route.rule_id) trace.rule_id = context.route.rule_id
   }
   const reply = await personal.complete(messages,input.task === 'recommendation' ? undefined : {timeout:120000,maxTokens:8192})
   if (trace) Object.assign(trace,{raw_reply:reply.content,model:reply.model,finish_reason:'stop',failure_stage:'validation'})
@@ -32,7 +33,7 @@ function project(record, keys) {
 }
 function reviewSnapshot(draft) {
   // 手调可从旧配方开始。母方编号与创建时间留在复用记录中。
-  return project(draft,['title','mode','goal','payload','skeleton','reason_code','rationale','risks','evidence','source','provenance'])
+  return project(draft,['title','mode','goal','payload','skeleton','reason_code','rule_id','rationale','risks','evidence','source','provenance'])
 }
 async function deepseek(input,state) {
   const env = getApp().globalData.cloudEnv
@@ -79,6 +80,7 @@ function rule(input,trace) {
     const target = plan.structureRequest || plan.appliedRule?.target
     if (target) trace.target_skeleton = target
     if (route.source_brew_id) trace.source_brew_id = route.source_brew_id
+    if (route.rule_id) trace.rule_id = route.rule_id
   }
   const {bean,dose,mode,goal,revision}=input
   const target=(revision?revision.note:goal).trim()
@@ -118,7 +120,7 @@ function rule(input,trace) {
     finesObservation ? '已记下「'+target+'」。本杯沿用选定刻度 '+mills.planned(input.grinder || input.c40)+'，按基础方案注水。' : '',
     '过粉水 '+draft.recipe.grandWater+' ml，旁通 '+(draft.bypassMl||0)+' ml。'].filter(Boolean)
   return {title:bean.name+' · '+(route.action==='tune' && route.axis==='tail_temperature' && route.delta<0 ? (identity||'')+'四段 · 尾段降温' : target||'本杯配方'),mode,goal,payload:draft,
-    ...(identity?{skeleton:identity}:{}),reason_code:route.reason_code,rationale:message,
+    ...(identity?{skeleton:identity}:{}),...(route.rule_id?{rule_id:route.rule_id}:{}),reason_code:route.reason_code,rationale:message,
     risks:[plan.card.ag_estimated?'AG 缺失或为估值，继续以本杯品饮核对。':'请按本杯品饮复核。'],
     evidence:plan.appliedRule ? [plan.appliedRule] : [],source:'本地规则'}
 }

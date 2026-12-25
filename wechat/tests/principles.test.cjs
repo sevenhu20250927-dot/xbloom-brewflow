@@ -131,23 +131,23 @@ for (const [name,engine] of [['手机',client],['云端',cloud]]) {
     x.obj.payload.recipe.pours.forEach(p=>p.pausing=0)
     x.validate()
   })
-  test(name+'单杯尾苦或尾杂只降末两段，允许因豆而异，旧编号保留',()=>{
+  test(name+'单杯尾苦或尾杂只降末两段，明确尾杂遵守温度区间，旧编号保留',()=>{
     for (const d of [{bitter:'finish'},{muddy:'stale'}]) for (const id of ['①','②']) {
       const input=history(d,id)
       const before=structuredClone(input.recipes[0].payload)
       const x=draft(engine,input)
       const p=x.obj.payload.recipe.pours
-      p[2].temperature-=2
+      if (d.bitter) p[2].temperature-=2
       const result=x.validate()
       assert.equal(result.skeleton,id)
       assert.equal(result.payload.recipe.rpm,80)
       assert.deepEqual(result.payload.recipe.pours.slice(0,2),before.recipe.pours.slice(0,2))
       assert.deepEqual(input.recipes[0].payload,before)
       p[3].flowRate=3.2
-      assert.throws(x.validate,/变量/)
+      assert.throws(x.validate,/变量|末两段水温/)
       p[3].flowRate=before.recipe.pours[3].flowRate
       p[0].temperature--
-      assert.throws(x.validate,/变量/)
+      assert.throws(x.validate,/变量|末两段水温/)
     }
   })
   test(name+'五段过强先回粗，有依据可只缩短驻留，反向与叠加均拒绝',()=>{

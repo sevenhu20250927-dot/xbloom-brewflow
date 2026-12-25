@@ -3,22 +3,44 @@ const {tastingGrind} = require('../../lib/local-store')
 const store = require('../../lib/store')
 const {pageOf,chartPage} = require('./index.trace.js')
 const {category} = require('../../lib/menu-daily')
-const {choices,scenarios,validateFeedback} = require('../../lib/cup-feedback')
+const {choices,scenarios,tastingOptions,validateFeedback} = require('../../lib/cup-feedback')
 const options = labels => Object.entries(labels).map(([value,label])=>({value,label}))
 const tasteOptions = Object.fromEntries(Object.entries(choices).map(([key,labels])=>[key,options(labels)]))
+const recordDefectOrder = ['sour','thin','bitter','muddy','astringent']
+const recordDetails = {
+  sour:{sharp_nosweet:'偏尖、甜感不足',warm_sweet:'酸明显，放温后有甜感'},
+  thin:{empty:'水感重',finish:'余韵短'},
+  bitter:{mouth:'喝时就苦',finish:'咽后才苦'},
+  astringent:{},
+  muddy:{mouth:'整体有杂味，干净度欠佳',stale:'余韵杂'}
+}
+const recordGuide = {
+  sour:'等咖啡温一点再尝，看酸是否仍然发尖，或者甜感有没有出来。',
+  thin:'咖啡含在嘴里就觉得像水，选「水感重」。喝的时候有味道，咽下后很快消失，选「余韵短」。',
+  bitter:'咖啡还在嘴里就觉得苦，选「喝时就苦」。前面喝着舒服，咽下后才觉得苦，选「咽后才苦」。',
+  astringent:'像喝浓茶后嘴里发干、舌面发紧。涩可以结合苦味和排水一起判断。如果没有明显的过萃迹象，涩感也可能和豆子本身的品质有关。',
+  muddy:'从喝的时候就觉得味道不干净，选第一项。前面味道清楚，咽下后才有杂味，选「余韵杂」。'
+}
 function tasteForm(saved = {}) {
+  const detail = {...saved.defect_detail}
+  const legacyWarmSour = detail.sour==='sharp' && saved.cooling==='sweeter'
+  if (legacyWarmSour) detail.sour='warm_sweet'
   return {concentration:saved.concentration || '', verdict:saved.verdict || '', defects:saved.defects || [],
-    defect_detail:saved.defect_detail || {}, note:saved.note || '', positive:saved.positive || '',
-    drainage:saved.drainage || '',cooling:saved.cooling || '',direction:saved.direction || '',improvement:saved.improvement || ''}
+    defect_detail:detail, note:saved.note || '', positive:saved.positive || '',finish_goal:saved.finish_goal === true,
+    drainage:saved.drainage || '',cooling:legacyWarmSour ? '' : saved.cooling || '',
+    direction:saved.direction || '',improvement:saved.improvement || ''}
 }
 function describeTaste(form) {
   if (!form.verdict) return []
   const words = [choices.concentration[form.concentration],choices.verdict[form.verdict],choices.positive[form.positive]]
   for (const defect of form.defects) {
-    const detail = scenarios[defect]?.[form.defect_detail[defect]] || '见备注'
-    words.push(choices.defects[defect]+' · '+detail)
+    const value = form.defect_detail[defect]
+    const detail = recordDetails[defect]?.[value] || tastingOptions[defect]?.[value] || scenarios[defect]?.[value]
+    words.push(detail && value!=='unknown' ? choices.defects[defect]+' · '+detail : choices.defects[defect])
   }
-  words.push(choices.drainage[form.drainage],choices.cooling[form.cooling],choices.direction[form.direction],choices.improvement[form.improvement])
+  const cooling = form.defect_detail.sour==='warm_sweet' && form.cooling==='sweeter' ? '' : choices.cooling[form.cooling]
+  words.push(choices.drainage[form.drainage],cooling,choices.direction[form.direction],choices.improvement[form.improvement])
+  if (form.finish_goal) words.push('希望收尾更干净')
   return words.filter(Boolean)
 }
 
@@ -40,7 +62,7 @@ function asLines(items) {
 
 Page({
   data: { loading:true, busy:'', error:'', notice:'', rows:[], detail:null, recipe:null, reasons:[],
-    evidence:[], samples:[], events:null, showEvents:false, section:'', tasteOpen:false, canTaste:false, isOperator:false,
+    evidence:[], samples:[], events:null, showEvents:false, section:'', tasteOpen:false, tasteGuide:'', canTaste:false, isOperator:false,
     people:[], personIndex:0, tasteOptions, tasteForm:tasteForm(), defectRows:[], tasteWords:[], olderTaste:null,
     hasTaste:false, conflict:false, comparable:false, revision:0, experience:'', experiences:[] },
   onLoad(query) {
@@ -134,7 +156,7 @@ Page({
     const section = e.currentTarget.dataset.section
     this.setData({section:this.data.section === section ? '' : section, showEvents:false})
   },
-  openTaste() { this.setData({tasteOpen:true}) },
+  openTaste() { this.setData({tasteOpen:true,tasteGuide:''}) },
   closeTaste() { this.loadFeedback(this.data.personIndex) },
   async reloadTaste() {
     const id = this.data.detail?.id
@@ -177,10 +199,20 @@ Page({
   setForm(form) {
     const comparable = form.verdict === 'ok' && this.priorTaste?.verdict === 'ok' &&
       form.defects.some(key=>this.priorTaste.defects?.includes(key))
-    const rows = tasteOptions.defects.map(item => ({...item,selected:form.defects.includes(item.value),
-      options:[...options(scenarios[item.value]).filter(o=>o.value!=='late' || form.defect_detail[item.value]==='late'),{value:'other',label:'都不太像，在备注里写一句'}],
-      detail:form.defect_detail[item.value] || ''}))
-    this.setData({tasteForm:form,defectRows:rows,comparable:!!comparable})
+    const questions = {sour:'哪种酸最明显？',thin:'哪里觉得薄？',bitter:'哪里更苦？'}
+    const rows = recordDefectOrder.map(value => {
+      const label = choices.defects[value]
+      const detail = form.defect_detail[value] || ''
+      const entries = options(recordDetails[value])
+      const legacyLabel = tastingOptions[value]?.[detail] || scenarios[value]?.[detail] || (detail === 'other' ? '见备注' : '')
+      if (detail!=='unknown' && legacyLabel && !entries.some(o=>o.value===detail))
+        entries.push({value:detail,label:legacyLabel+'（原记录）'})
+      return {value,label,selected:form.defects.includes(value),guide:recordGuide[value],
+        question:(questions[value] || '什么时候最明显？')+'（选填）',
+        options:entries.map(o=>({...o,selected:o.value===detail}))}
+    })
+    const astringencyNote = form.defects.includes('astringent') ? recordGuide.astringent : ''
+    this.setData({tasteForm:form,defectRows:rows,astringencyNote,comparable:!!comparable})
   },
   chooseTaste(e) {
     if (this.data.busy || this.data.archived) return
@@ -189,14 +221,21 @@ Page({
     if (field === 'defects') {
       form.defects = form.defects.includes(value) ? form.defects.filter(d=>d!==value) : [...form.defects,value]
       form.defect_detail = {...form.defect_detail}
-      if (!form.defects.includes(value)) delete form.defect_detail[value]
+      if (!form.defects.includes(value)) {
+        delete form.defect_detail[value]
+        if (value==='muddy') form.finish_goal=false
+      }
     } else if (field === 'detail') {
-      form.defect_detail = {...form.defect_detail,[e.currentTarget.dataset.defect]:value}
+      const defect=e.currentTarget.dataset.defect
+      const next=form.defect_detail[defect]===value?'':value
+      form.defect_detail = {...form.defect_detail,[defect]:next}
+      if (defect==='muddy') form.finish_goal=false
     } else {
-      const optional = ['positive','direction','improvement','drainage','cooling'].includes(field)
+      const optional = ['positive','improvement'].includes(field)
+      if (!optional && field!=='concentration' && field!=='verdict') return
       form[field] = optional && form[field]===value ? '' : value
       if (field === 'verdict') {
-        if (value === 'good') {form.defects=[];form.defect_detail={}}
+        if (value === 'good') {form.defects=[];form.defect_detail={};form.finish_goal=false}
         else form.positive=''
         if (value !== 'ok') {form.direction='';form.improvement=''}
       }
@@ -204,16 +243,25 @@ Page({
     if (field === 'defects' && form.improvement && !form.defects.some(key=>this.priorTaste?.defects?.includes(key))) form.improvement=''
     this.setForm(form)
   },
+  toggleTasteGuide(e) {
+    const key=e.currentTarget.dataset.value
+    this.setData({tasteGuide:this.data.tasteGuide===key?'':key})
+  },
   editNote(e) { this.setData({tasteForm:{...this.data.tasteForm,note:e.detail.value}}) },
   editExperience(e) { this.setData({ experience:e.detail.value }) },
   async saveFeedback() {
     if (this.data.busy || this.data.archived || !this.data.canTaste) return
     this.setData({ busy:'保存反馈', error:'', notice:'' })
     try {
-      const feedback = validateFeedback(this.data.tasteForm)
+      const form = this.data.tasteForm
+      const detail = {...form.defect_detail}
+      for (const value of form.defects) {
+        if (form.defects.includes(value) && !detail[value]) detail[value]='unknown'
+      }
+      const feedback = validateFeedback({...form,defect_detail:detail})
       const person = this.data.people[this.data.personIndex]
       const saved = await store.saveFeedback({brew_id:this.data.detail.id,person_id:person.id,
-        expected_revision:this.data.revision,drainage:'',cooling:'',...feedback})
+        expected_revision:this.data.revision,...feedback})
       this.snapshot.feedback = this.snapshot.feedback.filter(f => !(same(f.brew_id,saved.brew_id) && same(f.person_id,saved.person_id)))
       this.snapshot.feedback.push(saved)
       this.loadFeedback(this.data.personIndex)

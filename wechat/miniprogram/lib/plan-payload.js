@@ -99,6 +99,25 @@ function startingPayload(bean,dose,water,rpm=90,skeleton='①',aged=false) {
       pausing:pauses[i],vibBefore:false,vibAfter:false}))}}
 }
 
+function adjustedTemperature(temperature,{axis,delta,severity}) {
+  if (temperature===20) return temperature
+  const strength=severity==='pronounced'?1:0.75
+  const step=axis==='tail_temperature' && delta<0 ? Math.max(1,Math.round((temperature-75)*strength/3)) :
+    axis==='temperature' && delta<0 ? Math.max(1,Math.round((temperature-80)*strength/4)) : 1
+  return Math.max(40,Math.min(95,temperature+delta*step))
+}
+
+function tailTemperatureRanges(payload,decision) {
+  const tolerance=decision.tail_temperature_tolerance
+  if (decision.axis!=='tail_temperature' || decision.delta>=0 || !Number.isInteger(tolerance)) return
+  const pours=payload.recipe.pours
+  return pours.slice(-2).map(({temperature},i)=>{
+    const recommended=adjustedTemperature(temperature,decision)
+    return {stage:pours.length-1+i,original_c:temperature,recommended_c:recommended,
+      min_c:Math.max(40,recommended-tolerance),max_c:Math.min(temperature-1,recommended+tolerance)}
+  })
+}
+
 function adjustOne(payload,decision,mode) {
   const {axis,delta} = decision
   const r=payload.recipe
@@ -111,16 +130,13 @@ function adjustOne(payload,decision,mode) {
     const value=Math.max(axis==='grind'?1:60,Math.min(axis==='grind'?80:120,r[key]+delta))
     if (value===r[key]) return atLimit
     r[key]=value
+  } else if (axis==='early_temperature') {
+    const available=r.pours.slice(0,2).filter(p=>p.temperature>=40 && p.temperature<95)
+    if (!available.length) return atLimit
+    available.forEach(p=>{p.temperature++})
   } else if (axis==='tail_temperature' || axis==='temperature') {
     const stages=axis==='temperature'?r.pours:r.pours.slice(-2)
-    const shift=stages.map(p=>{
-      const t=p.temperature
-      if (t===20) return t
-      const strength=decision.severity==='pronounced'?1:0.75
-      const step=axis==='tail_temperature' && delta<0 ? Math.max(1,Math.round((t-75)*strength/3)) :
-        axis==='temperature' && delta<0 ? Math.max(1,Math.round((t-80)*strength/4)) : 1
-      return Math.max(40,Math.min(95,t+delta*step))
-    })
+    const shift=stages.map(p=>adjustedTemperature(p.temperature,decision))
     if (stages.some((p,i)=>(shift[i]-p.temperature)*delta<=0)) return atLimit
     stages.forEach((p,i)=>{p.temperature=shift[i]})
   } else if (axis==='finish_temperature') {
@@ -146,12 +162,14 @@ function adjustOne(payload,decision,mode) {
   frames(payload)
 }
 
-// Compare against the actual baseline. The planner chooses the size of one directed change.
+// Compare against the actual baseline and any temperature range set by the feedback rule.
 function followsDirection(payload,base,route) {
   const copy=JSON.parse(JSON.stringify(payload))
   if (copy.recipe.pours.length!==base.recipe.pours.length) return false
   const adjustments=route.axis==='water'?[route.companion]:[route,route.companion].filter(Boolean)
-  for (const {axis,delta,stage} of adjustments) {
+  for (const adjustment of adjustments) {
+    const {axis,delta,stage}=adjustment
+    const tailRanges=tailTemperatureRanges(base,adjustment)
     let changes=0
     function restore(obj,original,key,max=Infinity) {
       const change=obj[key]-original[key]
@@ -165,10 +183,15 @@ function followsDirection(payload,base,route) {
     const last=copy.recipe.pours.length-1
     for (const [i,p] of copy.recipe.pours.entries()) {
       const orig=base.recipe.pours[i]
+      if (axis==='early_temperature' && i<2 && orig.temperature>=40 && orig.temperature<95) {
+        if (p.temperature!==orig.temperature+1 || !restore(p,orig,'temperature',1)) return false
+      }
       const eligiblePause=axis==='pause' && i<last || axis==='mid_pause' && i>0 && i<last && (stage==null || stage===i)
       if (eligiblePause && !restore(p,orig,'pausing')) return false
       const eligibleTemp=axis==='temperature' || axis==='tail_temperature' && i>=last-1 ||
         axis==='finish_temperature' && i>=last-1
+      const range=tailRanges?.find(({stage})=>stage===i+1)
+      if (range && (p.temperature<range.min_c || p.temperature>range.max_c)) return false
       if (eligibleTemp && !restore(p,orig,'temperature',axis==='finish_temperature'?2:Infinity)) return false
     }
     if (!changes || axis==='tail_temperature' && changes!==2) return false
@@ -183,4 +206,4 @@ function sameProgram(a,b) {
     a.recipe.pours.every((p,i)=>Object.keys(p).every(k=>p[k]===b.recipe.pours[i][k]))
 }
 
-module.exports={startingPayload,resize,executableWater,adjustOne,sameProgram,followsDirection}
+module.exports={startingPayload,resize,executableWater,adjustOne,sameProgram,followsDirection,tailTemperatureRanges}
